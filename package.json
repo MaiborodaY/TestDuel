@@ -1,0 +1,20 @@
+{
+  "name": "testduel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TestDuel orchestrator (writer ↔ reviewer cross-model test generation)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "m1": "tsx run-m1.ts",
+    "m2": "tsx run-m2.ts",
+    "m3": "tsx run-m3.ts",
+    "m4": "tsx run-m4.ts",
+    "m5": "tsx run-m5.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "tsx": "^4.19.0",
+    "@types/node": "^22.0.0"
+  }
+}
