@@ -1,4 +1,4 @@
-// Режим «как в пул-реквесте» на копии sample-project (свои coverage и Stryker, без кэша инструментов).
+// "As in a pull request" mode on a copy of sample-project (its own coverage and Stryker, no tools cache).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,14 +7,14 @@ import { analyzeGaps } from '../src/gaps.ts';
 import { renderGapReport } from '../src/gaps-report.ts';
 import { footprint, gitProject } from './helpers.ts';
 
-test('находит в изменённых строках непокрытый код и слабую проверку, не трогая репозиторий', () => {
+test('finds uncovered code and a weak check in changed lines without touching the repository', () => {
   const dir = gitProject();
   const mathFile = path.join(dir, 'src/math.ts');
   fs.appendFileSync(mathFile, [
     '', 'export function double(n: number): number {', '  return n * 2;', '}',
     '', 'export function isEven(n: number): boolean {', '  return n % 2 === 0;', '}', '',
   ].join('\n'));
-  // тест есть, но слабый: 0 * 2 и 0 / 2 неразличимы
+  // there is a test, but a weak one: 0 * 2 and 0 / 2 are indistinguishable
   fs.writeFileSync(path.join(dir, 'src/double.test.ts'), "import { it, expect } from 'vitest';\nimport { double } from './math';\nit('doubles zero', () => { expect(double(0)).toBe(0); });\n");
   const lineOf = (text: string): number => fs.readFileSync(mathFile, 'utf8').split('\n').findIndex((l) => l.includes(text)) + 1;
   const before = footprint(dir);
@@ -31,16 +31,16 @@ test('находит в изменённых строках непокрытый
   assert.equal(math.file, 'src/math.ts');
   assert.deepEqual(math.untested_functions, ['isEven']);
   const missed = math.uncovered.flatMap(([s, e]) => Array.from({ length: e - s + 1 }, (_, i) => s + i));
-  assert.ok(missed.includes(lineOf('n % 2')), 'тело isEven должно быть в непокрытых');
-  assert.ok(!missed.includes(lineOf('n * 2')), 'тело double выполнялось');
-  assert.ok(missed.every((l) => l >= lineOf('function isEven')), `непокрытое только в isEven: ${missed}`);
+  assert.ok(missed.includes(lineOf('n % 2')), 'the body of isEven must be among the uncovered lines');
+  assert.ok(!missed.includes(lineOf('n * 2')), 'the body of double was executed');
+  assert.ok(missed.every((l) => l >= lineOf('function isEven')), `uncovered lines are only in isEven: ${missed}`);
 
-  // Мутации — только по изменённым строкам: два давно выживших мутанта clamp сюда не попадают.
+  // Mutations cover changed lines only: the two long-surviving clamp mutants do not get here.
   assert.equal(report.mutation?.status, 'ok', report.mutation?.error);
   assert.deepEqual(report.mutation!.survivors.map((s) => [s.file, s.line, s.mutator]), [['src/math.ts', lineOf('n * 2'), 'ArithmeticOperator']]);
   const [counts] = report.mutation!.files;
-  assert.equal(counts.no_coverage > 0, true); // isEven: мутанты без покрытия
-  // Stryker и сам мутировал только изменённые строки, а не весь файл (иначе прогон на больших файлах дорог)
+  assert.equal(counts.no_coverage > 0, true); // isEven: mutants without coverage
+  // Stryker itself mutated only the changed lines, not the whole file (otherwise a run on large files is expensive)
   assert.equal(report.mutation!.mutants_run, counts.killed + counts.survived + counts.no_coverage);
 
   const md = renderGapReport(report);

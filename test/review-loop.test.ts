@@ -1,4 +1,4 @@
-// Спор или работа: когда цикл останавливается на замечаниях reviewer и что при этом получает человек.
+// Dispute or work: when the loop stops on reviewer findings and what the human gets then.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderCoverSummary } from '../src/cover.ts';
@@ -9,16 +9,16 @@ import type { Draft } from './helpers.ts';
 
 const source = '/** Fee for an amount: one percent, but never less than 1. */\nexport function fee(amount: number): number {\n  const value = amount / 100;\n  return value < 1 ? 1 : value;\n}\n';
 const head = "import { it, expect } from 'vitest';\nimport { fee } from './fee';\n\n";
-const weak = `${head}it('charges one percent', () => { expect(fee(500)).toBe(5); });\n`;          // 2 мутанта выживают
+const weak = `${head}it('charges one percent', () => { expect(fee(500)).toBe(5); });\n`;          // 2 mutants survive
 const wider = `${weak}it('charges one percent of a larger amount', () => { expect(fee(900)).toBe(9); });\n`;
-const better = `${weak}it('charges at least one', () => { expect(fee(50)).toBe(1); });\n`;       // остаётся эквивалентный мутант
+const better = `${weak}it('charges at least one', () => { expect(fee(50)).toBe(1); });\n`;       // an equivalent mutant remains
 const failing = `${head}it('charges two percent', () => { expect(fee(500)).toBe(10); });\n`;
 const file = (content: string): Draft => ({ path: 'src/fee.test.ts', content });
 
 const finding = (id: string, severity: Severity = 'major'): Finding => ({ id, severity, rule: 'cases', location: 'src/fee.test.ts', issue: `issue ${id}`, evidence: [], suggestion: `fix ${id}` });
 
-// Reviewer по сценарию: на каждое ревью без мутантов (fast) и на каждый разбор мутантов (triage) — следующий набор
-// замечаний; пустой набор — approve. Последний набор повторяется; без сценария разбора мутанты не оспариваются.
+// Scripted reviewer: each review without mutants (fast) and each mutant triage (triage) takes the next set
+// of findings; an empty set means approve. The last set repeats; with no triage script mutants are not disputed.
 function scriptedReviewer({ fast, triage = [] }: { fast: Finding[][]; triage?: Finding[][] }) {
   const calls: CallReviewerOptions[] = [];
   const measured = (c: CallReviewerOptions): boolean => Boolean(c.runResult?.mutation);
@@ -42,10 +42,10 @@ const run = (deps: Deps, maxRounds?: number) => runTarget(deps, { projectDir: pr
 const types = (res: Awaited<ReturnType<typeof run>>) => res.transcript.map((e) => e.type);
 const reason = (res: Awaited<ReturnType<typeof run>>) => res.transcript.find((e) => e.type === 'escalate')?.reason;
 
-describe('замечания reviewer к зелёному тесту', { concurrency: true }, () => {
-  it('новые замечания после исправленных — работа: цикл идёт дальше, а не зовёт человека', async () => {
+describe('reviewer findings on a green test', { concurrency: true }, () => {
+  it('new findings after fixed ones are work: the loop goes on instead of calling a human', async () => {
     const { callWriter } = stubWriter(file(weak), file(wider), file(better));
-    // во втором ревью существенное замечание новое, а повторяется только мелкое
+    // in the second review the major finding is new, only the minor one repeats
     const reviewer = scriptedReviewer({ fast: [[finding('A'), finding('N', 'minor')], [finding('B'), finding('N', 'minor')], []] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
 
@@ -54,12 +54,12 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.equal(res.finalTest, better);
     assert.ok(!types(res).includes('escalate'));
 
-    // каждое следующее ревью знает замечания предыдущего; разбор мутантов идёт без них
+    // each next review knows the previous findings; mutant triage runs without them
     assert.deepEqual(reviewer.fast().map((c) => c.previousFindings?.map((f) => f.id)), [[], ['A', 'N'], ['B', 'N']]);
     assert.deepEqual(reviewer.triage().map((c) => c.previousFindings), [[]]);
   });
 
-  it('reviewer второй раз держит то же существенное замечание — тупик; перед остановкой измерены мутанты', async () => {
+  it('reviewer holds the same major finding a second time: deadlock; mutants are measured before stopping', async () => {
     const { callWriter } = stubWriter(file(weak));
     const reviewer = scriptedReviewer({ fast: [[finding('A')]] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
@@ -69,13 +69,13 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.equal(res.rounds, 2);
     assert.equal(reviewer.fast().length, 2);
 
-    // человеку отдан тот же тест, но уже с данными о мутантах
+    // the human gets the same test, now with mutant data
     assert.deepEqual(types(res).slice(-2), ['final_measure', 'escalate']);
     assert.deepEqual(res.transcript.at(-2), { type: 'final_measure', round: 1, tests_pass: true, mutation_score: 66.67, mutants: 6, survivors: 2, kept: true });
     assert.equal(res.finalTest, weak);
     assert.equal(res.finalRun?.stage, 'candidate_final');
     assert.deepEqual(res.finalRun?.mutation?.survivors.map((s) => s.replacement).sort(), ['false', 'value <= 1']);
-    assert.ok(res.finalRun?.repo_checks, 'итоги проверок репозитория относятся к тому же тексту теста');
+    assert.ok(res.finalRun?.repo_checks, 'the repository check results belong to the same test text');
 
     const summary = renderCoverSummary(res);
     assert.match(summary, /- Outcome: \*\*escalated\*\* \(`subjective_deadlock_gates_green`\)/);
@@ -84,7 +84,7 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.match(summary, /## Last review\n\nVerdict: request_changes\. review\n\n- A \(major, cases\)/);
   });
 
-  it('раунды кончились на зелёном тесте: мутанты тоже измерены', async () => {
+  it('rounds ran out on a green test: mutants are measured too', async () => {
     const { callWriter } = stubWriter(file(weak), file(wider));
     const res = await run({ callWriter, callReviewer: scriptedReviewer({ fast: [[finding('A')], [finding('B')]] }).callReviewer }, 2);
 
@@ -95,9 +95,9 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.equal(res.finalRun?.mutation?.survivors.length, 2);
   });
 
-  it('раунд с упавшим тестом не стирает прошлые замечания и не считается спором', async () => {
+  it('a round with a failing test does not erase previous findings and does not count as a dispute', async () => {
     const { callWriter } = stubWriter(file(weak), file(failing), file(weak), file(better));
-    // то же замечание возвращается после неудачной правки: это второй заход, а не второй отказ подряд
+    // the same finding returns after a failed fix: a second attempt, not a second refusal in a row
     const reviewer = scriptedReviewer({ fast: [[finding('A')], [finding('A')], []] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 5);
 
@@ -106,7 +106,7 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.deepEqual(reviewer.fast().map((c) => c.previousFindings?.map((f) => f.id)), [[], ['A'], ['A']]);
   });
 
-  it('после одобрения следующее ревью получает одобренный вариант и судит только изменения', async () => {
+  it('after approval the next review gets the approved variant and judges only the changes', async () => {
     const { callWriter } = stubWriter(file(weak), file(better));
     const hole = finding('M1');
     const reviewer = scriptedReviewer({ fast: [[]], triage: [[hole], []] });
@@ -115,16 +115,16 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.equal(res.outcome, 'accepted');
     assert.equal(res.rounds, 2);
     assert.equal(res.finalTest, better);
-    // первое ревью — всего теста; второе знает, что одобрено и ради чего тест меняли
+    // the first review covers the whole test; the second knows what was approved and why the test changed
     assert.deepEqual(reviewer.fast().map((c) => c.approved), [null, { test: weak, findings: [hole] }]);
     assert.deepEqual(reviewer.fast().map((c) => c.testCode), [weak, better]);
-    // разбор мутантов идёт по самим мутантам
+    // mutant triage goes by the mutants themselves
     assert.deepEqual(reviewer.triage().map((c) => c.approved), [null, null]);
   });
 
-  it('остановка после правки по мутантам: последний зелёный вариант измерен и отдан, раз он не хуже', async () => {
+  it('stop after a mutant fix: the last green variant is measured and returned, as it is no worse', async () => {
     const { callWriter } = stubWriter(file(weak), file(better));
-    // тест одобрен, мутант возвращён writer; правку reviewer не принял, а раунды кончились
+    // test approved, mutant sent back to writer; reviewer did not accept the fix and rounds ran out
     const reviewer = scriptedReviewer({ fast: [[], [finding('X')]], triage: [[finding('M1')]] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
 
@@ -136,7 +136,7 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.match(renderCoverSummary(res), /score 83\.33% \(killed 5, survived 1, no coverage 0\); measured after the loop stopped/);
   });
 
-  it('остановка после правки по мутантам: правка сделала тест слабее — отдан прежний измеренный вариант', async () => {
+  it('stop after a mutant fix: the fix made the test weaker, so the earlier measured variant is returned', async () => {
     const { callWriter } = stubWriter(file(better), file(weak));
     const reviewer = scriptedReviewer({ fast: [[], [finding('X')]], triage: [[finding('M1')]] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
@@ -145,11 +145,11 @@ describe('замечания reviewer к зелёному тесту', { concurr
     assert.deepEqual(res.transcript.at(-2), { type: 'final_measure', round: 2, tests_pass: true, mutation_score: 66.67, mutants: 6, survivors: 2, kept: false });
     assert.equal(res.finalTest, better);
     assert.equal(res.finalRun?.mutation?.score, 83.33);
-    // эти мутанты reviewer видел: оговорки об измерении после остановки нет
+    // the reviewer saw these mutants: no caveat about measuring after the stop
     assert.doesNotMatch(renderCoverSummary(res), /measured after the loop stopped/);
   });
 
-  it('план и замечания к нему уходят в первый тест, а не пропадают', async () => {
+  it('the plan and the findings on it go into the first test instead of being lost', async () => {
     const intent = { behavior: 'fee is one percent, at least 1', cases: ['500 -> 5'], assertions: ['toBe(5)'] };
     const stub = stubWriter(file(better));
     const callWriter = async (o: CallWriterOptions): Promise<WriterOutput> => {

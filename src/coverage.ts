@@ -1,4 +1,4 @@
-// TestDuel — разбор coverage-final.json (формат istanbul, его пишет и v8-провайдер vitest).
+// TestDuel — parsing of coverage-final.json (istanbul format, also written by the vitest v8 provider).
 import { toRanges } from './git.ts';
 import type { LineRange } from './git.ts';
 
@@ -12,7 +12,7 @@ export interface FunctionCoverage {
 export interface FileCoverage {
   statements: { start: number; end: number; count: number }[];
   functions: FunctionCoverage[];
-  lines: Map<number, number>; // строка начала statement → сколько раз выполнялась (как считает istanbul)
+  lines: Map<number, number>; // statement start line → times executed (as istanbul counts)
 }
 
 export function parseCoverageFinal(json: Record<string, any>, root: string): Map<string, FileCoverage> {
@@ -34,8 +34,8 @@ export function parseCoverageFinal(json: Record<string, any>, root: string): Map
   return out;
 }
 
-// Сколько раз выполнялась строка: по самому узкому statement, который её содержит.
-// null — строка не исполняемая (комментарий, тип, пустая).
+// How many times a line ran: by the narrowest statement containing it.
+// null — the line is not executable (comment, type, empty).
 export function lineHits(cov: FileCoverage, line: number): number | null {
   let best: { size: number; count: number } | null = null;
   for (const s of cov.statements) {
@@ -54,12 +54,12 @@ export function lineTotals(cov: FileCoverage): { total: number; covered: number 
 }
 
 export interface RangeCoverage {
-  executable: number; // исполняемых строк в заданных диапазонах
-  covered: number;    // из них выполнялась хотя бы раз
+  executable: number; // executable lines in the given ranges
+  covered: number;    // of them executed at least once
   uncovered: LineRange[];
 }
 
-// Покрытие заданных строк файла (в режиме ветки — изменённых).
+// Coverage of the given lines of a file (in branch mode, the changed ones).
 export function rangeCoverage(cov: FileCoverage, ranges: LineRange[]): RangeCoverage {
   const missed: number[] = [];
   let executable = 0;

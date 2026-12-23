@@ -1,17 +1,17 @@
-// TestDuel — правила для моделей: общие принципы тестирования команды (если есть) + правила роли.
+// TestDuel — rules for the models: the team's testing guidelines (if any) + role rules.
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 
 const dir = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..', 'rules');
 
-// Общие принципы у каждой команды свои, поэтому в репозиторий TestDuel они не входят: файл кладут в rules/
-// (он в .gitignore) или называют в TESTDUEL_GUIDELINES. Без него моделям уходят только правила роли.
+// Each team has its own guidelines, so they are not part of the TestDuel repository: the file is put in rules/
+// (that file is in .gitignore) or named in TESTDUEL_GUIDELINES. Without it models get only the role rules.
 export function guidelinesFile(env: NodeJS.ProcessEnv = process.env): string | null {
   const named = env.TESTDUEL_GUIDELINES;
   if (named) {
-    // названный явно и не найденный файл — ошибка настройки, а не повод молча писать тесты без правил
-    if (!fs.existsSync(named)) throw new Error(`TESTDUEL_GUIDELINES: файл не найден: ${named}`);
+    // an explicitly named file that is not found is a setup error, not a reason to silently write tests without rules
+    if (!fs.existsSync(named)) throw new Error(`TESTDUEL_GUIDELINES: file not found: ${named}`);
     return path.resolve(named);
   }
   const local = path.join(dir, 'AUTOMATED_TESTING_GUIDELINES.md');

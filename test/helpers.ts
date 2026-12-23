@@ -1,4 +1,4 @@
-// Общее для тестов оркестратора: копия sample-project и модели-заглушки. Запросов к API нет.
+// Shared by the orchestrator tests: a copy of sample-project and stub models. No API requests are made.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,7 @@ export function projectCopy(files: Record<string, string> = {}): string {
   return dir;
 }
 
-// Writer отдаёт drafts по очереди (последний повторяется) и запоминает, с чем его вызывали.
+// The writer returns the drafts in turn (the last one repeats) and remembers what it was called with.
 export type Draft = TestFile & { suspected_defects?: SuspectedDefect[]; replies?: ResponseToFinding[] };
 
 export function stubWriter(...drafts: Draft[]) {
@@ -50,7 +50,7 @@ export function recordingReviewer() {
   return { callReviewer, calls };
 }
 
-// Каталог с заданными файлами (не git).
+// A directory with the given files (not a git repository).
 export function fixtureDir(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'testduel-fixture-'));
   process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
@@ -67,7 +67,7 @@ export function git(dir: string, ...args: string[]): string {
   return res.stdout;
 }
 
-// Копия sample-project как отдельный git-репозиторий с одним коммитом.
+// A copy of sample-project as a separate git repository with a single commit.
 export function gitProject(files: Record<string, string> = {}): string {
   const dir = projectCopy({ '.gitignore': 'node_modules\n', ...files });
   git(dir, 'init', '-q');
@@ -76,7 +76,7 @@ export function gitProject(files: Record<string, string> = {}): string {
   return dir;
 }
 
-// Всё, что прогон мог бы оставить в чужом репозитории.
+// Everything a run could leave behind in someone else's repository.
 export function footprint(dir: string): string {
   return git(dir, 'status', '--porcelain', '--ignored') + fs.readdirSync(dir).sort().join(',');
 }

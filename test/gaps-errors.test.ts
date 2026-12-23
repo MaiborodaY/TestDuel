@@ -1,4 +1,4 @@
-// Несостоявшийся прогон — не «тестов нет» и не «всё покрыто».
+// A run that did not happen is neither "no tests" nor "everything is covered".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import { analyzeGaps } from '../src/gaps.ts';
 import { renderGapReport } from '../src/gaps-report.ts';
 import { gitProject } from './helpers.ts';
 
-test('упавшие тесты: отчёт строится и называет их', () => {
+test('failing tests: the report is built and names them', () => {
   const dir = gitProject();
   fs.appendFileSync(path.join(dir, 'src/math.test.ts'), "\nit('is wrong on purpose', () => { expect(sum([1])).toBe(2); });\n");
   const report = analyzeGaps({ projectDir: dir, mutation: false });
@@ -18,13 +18,13 @@ test('упавшие тесты: отчёт строится и называет
   assert.match(renderGapReport(report), /Some tests fail on this code as is/);
 });
 
-test('ни одного теста: ошибка, а не отчёт с нулями', () => {
+test('not a single test: an error, not a report of zeros', () => {
   const dir = gitProject();
   fs.rmSync(path.join(dir, 'src/math.test.ts'));
-  assert.throws(() => analyzeGaps({ projectDir: dir, mutation: false }), /ни одного теста/);
+  assert.throws(() => analyzeGaps({ projectDir: dir, mutation: false }), /Vitest found no tests; no report is built from an empty run/);
 });
 
-test('сломанная конфигурация: ошибка с выводом vitest', () => {
+test('broken configuration: an error with the vitest output', () => {
   const dir = gitProject({ 'vitest.config.ts': "throw new Error('broken on purpose');\n" });
-  assert.throws(() => analyzeGaps({ projectDir: dir, mutation: false }), /не запустились[\s\S]*broken on purpose/);
+  assert.throws(() => analyzeGaps({ projectDir: dir, mutation: false }), /Vitest produced no report: the tests did not start[\s\S]*broken on purpose/);
 });

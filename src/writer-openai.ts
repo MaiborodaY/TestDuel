@@ -1,4 +1,4 @@
-// TestDuel — GPT-writer (OpenAI). Встроенный fetch, Structured Outputs (JSON Schema, strict).
+// TestDuel — GPT writer (OpenAI). Built-in fetch, Structured Outputs (JSON Schema, strict).
 // Env: OPENAI_API_KEY, OPENAI_WRITER_MODEL.
 import { defaultTestPath } from './gates.ts';
 import type { WriterOutput, CallWriterOptions } from './types.ts';
@@ -69,31 +69,31 @@ const WRITER_SCHEMA = {
 
 function requireEnv(name: string): string {
   const v = process.env[name];
-  if (!v) throw new Error(`Не задана переменная окружения ${name}.`);
+  if (!v) throw new Error(`Environment variable ${name} is not set.`);
   return v;
 }
 
 export function systemPrompt(rules: string): string {
   return [
-    'Ты — инженер по тестам в системе TestDuel. Пишешь Vitest-тесты (TypeScript) для одного target-модуля.',
+    'You are a test engineer in the TestDuel system. You write Vitest tests (TypeScript) for a single target module.',
     '',
-    'Правила (соблюдай строго):',
+    'Rules (follow them strictly):',
     rules,
     '',
-    'Режимы:',
-    '- phase="plan": верни только test_intent (behavior, cases, assertions). files=[], response_to_findings=[].',
-    '- phase="code": верни files=[{path, operation:"upsert", content}] — полный тест-файл; test_intent=null.',
-    '  Если дан вердикт ревьюера — заполни response_to_findings: по каждому finding accept/reject + rationale + action.',
+    'Modes:',
+    '- phase="plan": return only test_intent (behavior, cases, assertions). files=[], response_to_findings=[].',
+    '- phase="code": return files=[{path, operation:"upsert", content}] with the complete test file; test_intent=null.',
+    '  If a reviewer verdict is given, fill in response_to_findings: accept/reject + rationale + action for each finding.',
     '',
-    'Упавший тест. Если ошибся тест — исправь его. Если же тест верен по контракту (JSDoc, типы, имена, то, на что опираются',
-    'вызывающие), а код ведёт себя иначе — НЕ подгоняй ожидание под фактическое поведение. Убери этот тест из файла и опиши его',
-    'в suspected_defects: title; test_name (имя теста, как в отчёте о падении); contract (на что в контракте опираешься);',
-    'observed (что код делает на самом деле); test_code (код убранного теста). Решение примет человек. Иначе suspected_defects=[].',
+    'A failing test. If the test is wrong, fix it. But if the test is right by the contract (JSDoc, types, names, what callers',
+    'rely on) and the code behaves differently, do NOT adjust the expectation to the actual behavior. Remove that test from the file and describe it',
+    'in suspected_defects: title; test_name (the test name as in the failure report); contract (what in the contract you rely on);',
+    'observed (what the code actually does); test_code (the code of the removed test). A human will decide. Otherwise suspected_defects=[].',
     '',
-    'Создавай только один указанный тест-файл; существующие файлы не изменяются. Ожидаемые значения выводи из контракта,',
-    'а не из реализации. Код тестов, имена тестов и комментарии — на английском.',
-    'Цель — осмысленные тесты, которые упадут при поломке поведения, а не накрутка coverage пустышками.',
-    'Отвечай строго в JSON по заданной схеме.',
+    'Create only the one named test file; existing files are not changed. Derive expected values from the contract,',
+    'not from the implementation. Write test code, test names and comments in English.',
+    'The goal is meaningful tests that fail when the behavior breaks, not inflating coverage with empty tests.',
+    'Answer strictly in JSON matching the given schema.',
   ].join('\n');
 }
 
@@ -101,25 +101,25 @@ type UserPromptArgs = Pick<CallWriterOptions, 'phase' | 'target' | 'targetSource
 
 export function userPrompt({ phase, target, targetSource, currentTest, verdict, plan = null, planFindings = [], testPath = defaultTestPath(target), context }: UserPromptArgs): string {
   const importName = './' + (target.split('/').pop() ?? target).replace(/\.[cm]?[jt]sx?$/, '');
-  let p = `TARGET: ${target}\n\nИсходник target:\n\`\`\`ts\n${targetSource}\n\`\`\`\n\n`;
+  let p = `TARGET: ${target}\n\nTarget source:\n\`\`\`ts\n${targetSource}\n\`\`\`\n\n`;
   if (context) p += `${context}\n\n`;
   if (phase === 'plan') {
-    p += 'Режим PLAN. Сформируй test_intent для публичного поведения модуля: happy path, краевые и ошибочные кейсы.';
-    if (context) p += ' Не повторяй то, что уже проверяют существующие тесты.';
+    p += 'PLAN mode. Produce a test_intent for the public behavior of the module: happy path, edge cases and error cases.';
+    if (context) p += ' Do not repeat what the existing tests already check.';
   } else {
     p += context
-      ? `Режим CODE. Тест положи в "${testPath}"; откуда импортировать — см. контекст репозитория.`
-      : `Режим CODE. Тест положи в "${testPath}", импортируя из "${importName}".`;
-    if (currentTest) p += `\n\nТекущий тест:\n\`\`\`ts\n${currentTest}\n\`\`\``;
+      ? `CODE mode. Put the test in "${testPath}"; see the repository context for where to import from.`
+      : `CODE mode. Put the test in "${testPath}", importing from "${importName}".`;
+    if (currentTest) p += `\n\nCurrent test:\n\`\`\`ts\n${currentTest}\n\`\`\``;
     if (verdict) {
-      p += `\n\nВердикт ревьюера — ответь по каждому finding (accept/reject + rationale + action) и обнови тест:\n\`\`\`json\n${JSON.stringify(verdict, null, 2)}\n\`\`\``;
+      p += `\n\nReviewer verdict: respond to each finding (accept/reject + rationale + action) and update the test:\n\`\`\`json\n${JSON.stringify(verdict, null, 2)}\n\`\`\``;
     } else {
-      // план и его ревью уже оплачены: первый тест пишется по ним, а не с нуля
-      if (plan) p += `\n\nТвой план теста (test_intent) — пиши по нему:\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``;
+      // the plan and its review are already paid for: the first test is written from them, not from scratch
+      if (plan) p += `\n\nYour test plan (test_intent); write the test from it:\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``;
       if (planFindings.length > 0) {
-        p += `\n\nЗамечания ревьюера к плану — учти их в тесте:\n${planFindings.map((f) => `- (${f.severity}) ${f.issue}${f.suggestion ? ` Предложение: ${f.suggestion}` : ''}`).join('\n')}`;
+        p += `\n\nReviewer findings on the plan; take them into account in the test:\n${planFindings.map((f) => `- (${f.severity}) ${f.issue}${f.suggestion ? ` Suggestion: ${f.suggestion}` : ''}`).join('\n')}`;
       }
-      p += '\n\nЭто первый драфт: response_to_findings=[].';
+      p += '\n\nThis is the first draft: response_to_findings=[].';
     }
   }
   return p;
@@ -139,7 +139,7 @@ export async function callWriter({
   model = process.env.OPENAI_WRITER_MODEL,
 }: CallWriterOptions): Promise<WriterOutput> {
   const apiKey = requireEnv('OPENAI_API_KEY');
-  if (!model) throw new Error('Не задана модель: export OPENAI_WRITER_MODEL=<id>');
+  if (!model) throw new Error('Model is not set: export OPENAI_WRITER_MODEL=<id>');
 
   const body = {
     model,
@@ -162,7 +162,7 @@ export async function callWriter({
 
   const data: any = await res.json();
   const msg = data.choices?.[0]?.message;
-  if (msg?.refusal) throw new Error(`Модель отказалась: ${msg.refusal}`);
-  if (!msg?.content) throw new Error('Пустой ответ модели');
+  if (msg?.refusal) throw new Error(`Model refused: ${msg.refusal}`);
+  if (!msg?.content) throw new Error('Empty model response');
   return JSON.parse(msg.content) as WriterOutput;
 }

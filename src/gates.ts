@@ -1,4 +1,4 @@
-// TestDuel — объективные ворота + инвариант вердикта. Чистые функции, без LLM.
+// TestDuel — objective gates + verdict invariant. Pure functions, no LLM.
 import type { RunResult, ReviewerVerdict, GateResult, GateCheck, GatesConfig, Survivor } from './types.ts';
 
 export const DEFAULT_GATES: GatesConfig = {
@@ -7,8 +7,8 @@ export const DEFAULT_GATES: GatesConfig = {
   mutation: { min_score: 70, enforcement: 'warning' },
 };
 
-// Allowed-paths (спека §5.1): writer может трогать только тесты. Путь приходит от модели, поэтому
-// сегменты `..` и node_modules (там ссылки на реальные пакеты) запрещены, а не нормализуются.
+// Allowed-paths (spec §5.1): the writer may touch only tests. The path comes from the model, so
+// `..` segments and node_modules (links to real packages there) are forbidden, not normalized.
 export function isAllowedTestPath(file: string): boolean {
   if (!file || file.startsWith('/') || /[\\\0:]/.test(file)) return false;
   const parts = file.split('/');
@@ -16,23 +16,23 @@ export function isAllowedTestPath(file: string): boolean {
   return /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) || (parts[0] === 'test-utils' && parts.length > 1);
 }
 
-// Одна строка о мутанте, которого тесты не заметили: для writer, reviewer и отчёта.
+// One line about a mutant the tests did not detect: for writer, reviewer and the report.
 export function describeSurvivor(s: Survivor): string {
   const replacement = s.replacement ? ` -> \`${s.replacement.replace(/\s+/g, ' ').slice(0, 160)}\`` : '';
   return `survived_mutant: ${s.mutator} @ ${s.location} (${s.status})${replacement}`;
 }
 
-// Куда класть тест, если проект не подсказал иного: рядом с target.
+// Where to put the test if the project suggests nothing else: next to target.
 export const defaultTestPath = (target: string): string => target.replace(/\.([cm]?[jt]sx?)$/, '.test.$1');
 
-// Лёгкие статик-проверки текста теста (надёжная версия — eslint-plugin-vitest).
+// Light static checks of the test text (the robust version is eslint-plugin-vitest).
 export function staticChecks(testContent: string): GateCheck[] {
   return [
-    { name: 'no_focused_tests', passed: !/\b(it|describe|test)\.only\b/.test(testContent), blocking: true, detail: 'нет .only' },
-    { name: 'no_skipped_tests', passed: !(/\b(it|describe|test)\.skip\b/.test(testContent) || /\bxit\b|\bxdescribe\b/.test(testContent)), blocking: true, detail: 'нет .skip / xit' },
-    { name: 'has_assertions', passed: /\bexpect\s*\(/.test(testContent), blocking: true, detail: 'есть expect()' },
-    // иначе проверки типов и линтера обходятся одной строкой
-    { name: 'no_check_suppressions', passed: !/@ts-ignore|@ts-nocheck|eslint-disable/.test(testContent), blocking: true, detail: 'нет @ts-ignore / @ts-nocheck / eslint-disable' },
+    { name: 'no_focused_tests', passed: !/\b(it|describe|test)\.only\b/.test(testContent), blocking: true, detail: 'no .only' },
+    { name: 'no_skipped_tests', passed: !(/\b(it|describe|test)\.skip\b/.test(testContent) || /\bxit\b|\bxdescribe\b/.test(testContent)), blocking: true, detail: 'no .skip / xit' },
+    { name: 'has_assertions', passed: /\bexpect\s*\(/.test(testContent), blocking: true, detail: 'has expect()' },
+    // otherwise type and linter checks are bypassed with one line
+    { name: 'no_check_suppressions', passed: !/@ts-ignore|@ts-nocheck|eslint-disable/.test(testContent), blocking: true, detail: 'no @ts-ignore / @ts-nocheck / eslint-disable' },
   ];
 }
 
@@ -56,11 +56,11 @@ export function evaluateGates({
 
   if (testContent) for (const c of staticChecks(testContent)) checks.push(c);
 
-  // Проверки самого репозитория. «Не проверялось» (инструмента нет, файл исключён настройками) — не провал.
+  // The repository's own checks. "Not checked" (no tool, file excluded by settings) is not a failure.
   const repo = runResult.repo_checks;
   if (repo) {
-    checks.push({ name: 'types_ok', passed: repo.types.status !== 'failed', blocking: true, detail: `ошибок типов в тесте: ${repo.types.problems.length}` });
-    checks.push({ name: 'lint_ok', passed: repo.lint.status !== 'failed', blocking: true, detail: `ошибок линтера в тесте: ${repo.lint.problems.length}` });
+    checks.push({ name: 'types_ok', passed: repo.types.status !== 'failed', blocking: true, detail: `type errors in the test: ${repo.types.problems.length}` });
+    checks.push({ name: 'lint_ok', passed: repo.lint.status !== 'failed', blocking: true, detail: `linter errors in the test: ${repo.lint.problems.length}` });
   }
 
   const cov = runResult.coverage;
@@ -70,13 +70,13 @@ export function evaluateGates({
   checks.push({ name: 'coverage_line_delta', passed: lineDelta >= config.coverage.min_line_delta, blocking: true, detail: `Δline=${lineDelta} (>= ${config.coverage.min_line_delta})` });
   checks.push({ name: 'coverage_branch_delta', passed: branchDelta >= config.coverage.min_branch_delta, blocking: true, detail: `Δbranch=${branchDelta} (>= ${config.coverage.min_branch_delta})` });
 
-  // Mutation считается только на candidate-final. Там её отсутствие (Stryker упал) — провал при любом
-  // enforcement: warning смягчает низкий score, но не отменяет само измерение.
+  // Mutation is computed only at candidate-final. There its absence (Stryker crashed) is a failure under any
+  // enforcement: warning softens a low score but does not cancel the measurement itself.
   if (runResult.stage === 'candidate_final') {
     checks.push({ name: 'mutation_measured', passed: runResult.mutation !== null, blocking: true, detail: `stryker_exit=${runResult.raw.stryker_exit}` });
   }
   if (runResult.mutation) {
-    const { score } = runResult.mutation; // null — в области проверки мутантов нет: измерять нечего
+    const { score } = runResult.mutation; // null — no mutants in the checked scope: nothing to measure
     const minScore = config.mutation.min_score;
     const enforcement = config.mutation.enforcement;
     checks.push({
@@ -84,7 +84,7 @@ export function evaluateGates({
       passed: score === null || score >= minScore,
       blocking: enforcement === 'blocking',
       enforcement,
-      detail: score === null ? 'мутантов в области проверки нет' : `score=${score}% (>= ${minScore}%)${enforcement === 'warning' ? ' [warning]' : ''}`,
+      detail: score === null ? 'no mutants in the checked scope' : `score=${score}% (>= ${minScore}%)${enforcement === 'warning' ? ' [warning]' : ''}`,
     });
   }
 
@@ -93,7 +93,7 @@ export function evaluateGates({
   return { passed: blocking_failures.length === 0, blocking_failures, warnings, checks };
 }
 
-// Инвариант §5.3: при наличии blocker/major вердикт обязан быть request_changes.
+// Invariant §5.3: with a blocker/major present the verdict must be request_changes.
 export function validateVerdict(verdict: ReviewerVerdict): { ok: boolean; verdict: ReviewerVerdict } {
   const severities = (verdict.findings || []).map((f) => f.severity);
   const hasBlocking = severities.some((s) => s === 'blocker' || s === 'major');

@@ -1,5 +1,5 @@
-// TestDuel — M5 демо: полный цикл writer ↔ reviewer до консенсуса. Запуск: npm run m5
-// Env: OPENAI_API_KEY, OPENAI_WRITER_MODEL (+ ANTHROPIC_* или REVIEWER_PROVIDER=openai).
+// TestDuel — M5 demo: the full writer ↔ reviewer loop until consensus. Run: npm run m5
+// Env: OPENAI_API_KEY, OPENAI_WRITER_MODEL (+ ANTHROPIC_* or REVIEWER_PROVIDER=openai).
 import path from 'node:path';
 import url from 'node:url';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { callWriter } from '../src/writer-openai.ts';
 import { callReviewer as reviewerClaude } from '../src/reviewer-claude.ts';
 import { callReviewer as reviewerOpenAI } from '../src/reviewer-openai.ts';
 
-const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // project root
 const projectDir = path.join(__dirname, 'sample-project');
 const writerRules = fs.readFileSync(path.join(__dirname, 'rules', 'writer.md'), 'utf8');
 const reviewerRules = fs.readFileSync(path.join(__dirname, 'rules', 'reviewer.md'), 'utf8');
@@ -17,8 +17,8 @@ const reviewerRules = fs.readFileSync(path.join(__dirname, 'rules', 'reviewer.md
 const provider = (process.env.REVIEWER_PROVIDER || 'anthropic').toLowerCase();
 const callReviewer = provider === 'openai' ? reviewerOpenAI : reviewerClaude;
 
-console.log(`M5 — полный цикл (writer=OpenAI, reviewer=${provider})\n`);
-if (provider === 'openai') console.log('[!] reviewer на OpenAI — кросс-модельность отключена (тестовый режим).\n');
+console.log(`M5 — full loop (writer=OpenAI, reviewer=${provider})\n`);
+if (provider === 'openai') console.log('[!] reviewer on OpenAI — cross-model review is off (test mode).\n');
 
 const result = await runTarget({ callWriter, callReviewer }, {
   projectDir,
@@ -28,11 +28,11 @@ const result = await runTarget({ callWriter, callReviewer }, {
   onEvent: printEvent,
 });
 
-if (result.finalRun?.raw.stryker_error) console.log(`\nStryker не дал отчёта:\n${result.finalRun.raw.stryker_error}`);
-console.log(`\nИТОГ: ${result.outcome.toUpperCase()} за ${result.rounds} раунд(ов).`);
+if (result.finalRun?.raw.stryker_error) console.log(`\nStryker produced no report:\n${result.finalRun.raw.stryker_error}`);
+console.log(`\nRESULT: ${result.outcome.toUpperCase()} after ${result.rounds} round(s).`);
 
 const outDir = path.join(__dirname, 'runs');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'm5-result.json'), JSON.stringify(result, null, 2));
 if (result.finalTest) fs.writeFileSync(path.join(outDir, 'm5-final.test.ts'), result.finalTest);
-console.log('Сохранено → runs/m5-result.json, runs/m5-final.test.ts');
+console.log('Saved → runs/m5-result.json, runs/m5-final.test.ts');

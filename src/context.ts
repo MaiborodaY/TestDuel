@@ -1,5 +1,5 @@
-// TestDuel — контекст репозитория для моделей: куда и как в этом проекте пишут тесты, что импортирует
-// target, какие тесты на него уже есть и где пробелы. Без этого модель пишет «в вакууме».
+// TestDuel — repository context for the models: where and how tests are written in this project, what
+// the target imports, which tests it already has and where the gaps are. Without it the model writes blind.
 import fs from 'node:fs';
 import path from 'node:path';
 import { classify, listFiles, SOURCE_RE, TEST_RE } from './files.ts';
@@ -28,16 +28,16 @@ export interface TargetContext {
   target: string;
   targetSource: string;
   kind: FileKind;
-  ui: UiSupport | null;    // для компонента или хука: чем проект может их тестировать
-  testPath: string;        // новый файл; существующие тесты не перезаписываются
-  importSpecifier: string; // как тесты этого проекта импортируют target
-  related: Snippet[];      // локальные модули, которые импортирует target
+  ui: UiSupport | null;    // for a component or hook: what the project can test them with
+  testPath: string;        // a new file; existing tests are not overwritten
+  importSpecifier: string; // how this project's tests import the target
+  related: Snippet[];      // local modules that the target imports
   existingTests: Snippet[];
   styleSample: Snippet | null;
   facts: string[];
   gap: TargetGap | null;
-  // Режим ветки: строки target, изменённые в ветке. Тогда пробелы в gap — только в этих строках,
-  // и принимается тест по ним же (мутации и покрытие — runSandbox с focus).
+  // Branch mode: target lines changed in the branch. Then the gaps in gap are only in these lines,
+  // and the test is accepted on them too (mutations and coverage — runSandbox with focus).
   focus: LineRange[] | null;
 }
 
@@ -58,7 +58,7 @@ function snippet(projectDir: string, file: string, maxLines: number): Snippet {
 
 function loadAliases(projectDir: string): Alias[] {
   try {
-    // tsconfig — это JSON с комментариями и висячими запятыми
+    // tsconfig is JSON with comments and trailing commas
     const text = read(projectDir, 'tsconfig.json')
       .replace(/\/\*[\s\S]*?\*\/|(^|[^:"'])\/\/.*$/gm, '$1')
       .replace(/,(\s*[}\]])/g, '$1');
@@ -79,7 +79,7 @@ function importsOf(source: string): string[] {
   return [...new Set([...source.matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2] ?? m[3]))];
 }
 
-// Путь локального модуля по спецификатору импорта; null — пакет или файл вне проекта.
+// Path of a local module by import specifier; null — a package or a file outside the project.
 function resolveImport(projectDir: string, from: string, spec: string, aliases: Alias[]): string | null {
   let base: string;
   if (spec.startsWith('.')) {
@@ -108,7 +108,7 @@ export function gapFor(report: GapReport, target: string): TargetGap | null {
   };
 }
 
-// То же для режима ветки: пробелы только в строках, изменённых относительно базовой ветки.
+// The same for branch mode: gaps only in lines changed relative to the base branch.
 export function changeFor(report: GapReport, target: string): { gap: TargetGap; focus: LineRange[] } | null {
   const file = report.changed?.source.find((f) => f.file === target);
   if (!file) return null;
@@ -117,7 +117,7 @@ export function changeFor(report: GapReport, target: string): { gap: TargetGap; 
     gap: {
       uncovered: file.uncovered,
       untested_functions: file.untested_functions,
-      // отчёт мог быть снят с мутациями по целым файлам: чужие строки в область не входят
+      // the report may have been built with whole-file mutations: other lines are not in scope
       survivors: (report.mutation?.survivors ?? []).filter((s) => s.file === target && overlaps([s.line, s.line], file.changed)).map(({ line, mutator, replacement }) => ({ line, mutator, replacement })),
     },
   };
@@ -128,14 +128,14 @@ export function buildContext(projectDir: string, target: string, gap: TargetGap 
   const aliases = loadAliases(projectDir);
   const files = listFiles(projectDir);
   const existing = new Set(files);
-  // git показывает и удалённые в рабочем дереве файлы: их пропускаем
+  // git also lists files deleted in the working tree: we skip them
   const tests = files.filter((f) => TEST_RE.test(f) && fs.existsSync(path.join(projectDir, f))).map((file) => {
     const source = read(projectDir, file);
     const specs = importsOf(source);
     return { file, source, specs, local: specs.map((s) => resolveImport(projectDir, file, s, aliases)) };
   });
 
-  // Где в проекте лежат тесты: отдельный каталог (если там большинство и нет исходников) или рядом с кодом.
+  // Where tests live in the project: a separate directory (if most are there and it has no sources) or next to the code.
   const perDir = new Map<string, number>();
   for (const t of tests) perDir.set(path.posix.dirname(t.file), (perDir.get(path.posix.dirname(t.file)) ?? 0) + 1);
   const [mainDir, mainCount] = [...perDir].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
@@ -149,12 +149,12 @@ export function buildContext(projectDir: string, target: string, gap: TargetGap 
   const ext = SOURCE_RE.exec(target)?.[0] ?? '.ts';
   const stem = path.posix.basename(target, ext);
   const name = stem === 'index' ? path.posix.basename(path.posix.dirname(target)) : stem;
-  // тесту хука нужна разметка (обёртка с провайдером, пробный компонент), хотя сам хук лежит в .ts
+  // a hook test needs markup (a wrapper with a provider, a probe component), though the hook itself is in .ts
   const testExt = kind === 'hook' && /^\.[jt]s$/.test(ext) ? `${ext}x` : ext;
   const testPath = [`${name}.test${testExt}`, `${name}.extra.test${testExt}`].map((f) => path.posix.join(testDir, f)).find((f) => !existing.has(f));
-  if (!testPath) throw new Error(`Для ${target} уже есть и ${name}.test${testExt}, и ${name}.extra.test${testExt}: новый файл теста некуда положить.`);
+  if (!testPath) throw new Error(`Cannot add a test file for ${target}: ${name}.test${testExt} and ${name}.extra.test${testExt} both exist already.`);
 
-  // Как тесты импортируют код: через алиасы или относительными путями.
+  // How tests import code: through aliases or relative paths.
   const usedAliases = aliases.filter((a) => tests.some((t) => t.specs.some((s) => s.startsWith(a.prefix))));
   const targetAlias = usedAliases.find((a) => target.startsWith(a.dir));
   const relative = path.posix.relative(testDir, withoutExtension(target)) || './index';
@@ -167,7 +167,7 @@ export function buildContext(projectDir: string, target: string, gap: TargetGap 
   for (const spec of importsOf(targetSource)) {
     const file = resolveImport(projectDir, target, spec, aliases);
     if (!file || file === target || related.some((r) => r.file === file) || budget <= 0) continue;
-    if (!SOURCE_RE.test(file) && !file.endsWith('.json')) continue; // стили, картинки
+    if (!SOURCE_RE.test(file) && !file.endsWith('.json')) continue; // styles, images
     const s = snippet(projectDir, file, Math.min(file.endsWith('.json') ? 80 : 150, budget));
     budget -= s.source.split('\n').length;
     related.push(s);
@@ -175,7 +175,7 @@ export function buildContext(projectDir: string, target: string, gap: TargetGap 
 
   const existingTests = tests.filter((t) => t.local.includes(target)).map((t) => snippet(projectDir, t.file, 200));
   const siblings = tests.filter((t) => !t.local.includes(target) && t.local.some((f) => f && path.posix.dirname(f) === path.posix.dirname(target)));
-  // для компонента лучший образец — другой тест компонента: он показывает, чем здесь рендерят и что подменяют
+  // for a component the best sample is another component test: it shows what is used to render here and what gets mocked
   const rendering = ui ? tests.filter((t) => !t.local.includes(target) && t.specs.some((s) => s === 'react-dom/server' || s.startsWith('@testing-library/'))) : [];
   const sample = [...(rendering.length > 0 ? rendering : siblings.length > 0 ? siblings : tests.filter((t) => !t.local.includes(target)))]
     .filter((t) => t.source.split('\n').length >= 10)
@@ -212,7 +212,7 @@ function block(s: Snippet): string[] {
 
 const MAX_EXCERPT = 150;
 
-// Изменённые строки с номерами: исходник в запросе идёт без номеров, а «строки 12-20» надо как-то найти.
+// Changed lines with numbers: the source goes into the request unnumbered, yet "lines 12-20" must be findable.
 function excerpt(source: string, focus: LineRange[]): string[] {
   const lines = source.split('\n');
   const out: string[] = [];
@@ -244,7 +244,7 @@ function scopeBlock(ctx: TargetContext, focus: LineRange[]): string[] {
   return out;
 }
 
-// Блок для промпта: одинаковый для writer и reviewer.
+// Prompt block: the same for writer and reviewer.
 export function renderContext(ctx: TargetContext): string {
   const out: string[] = ['## Repository context', ''];
   out.push(...ctx.facts.map((f) => `- ${f}`));

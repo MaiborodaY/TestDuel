@@ -1,4 +1,4 @@
-// Компоненты и хуки React: чем проект может их тестировать и что об этом говорится моделям.
+// React components and hooks: what the project can test them with and what the models are told about it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildContext, renderContext } from '../src/context.ts';
@@ -10,28 +10,28 @@ import { fixtureDir } from './helpers.ts';
 const installed = (...names: string[]): Record<string, string> => Object.fromEntries(names.map((n) => [`node_modules/${n}/package.json`, '{"version":"1.0.0"}']));
 const jsdomByDefault = { 'vitest.config.ts': "export default { test: { globals: true, environment: 'jsdom' } };\n" };
 
-test('чем проект может тестировать компоненты: по установленным пакетам и настройкам, а не по догадке', () => {
+test('what the project can test components with: by installed packages and settings, not by guessing', () => {
   const support = (files: Record<string, string>) => detectUiSupport(fixtureDir(files));
 
   assert.deepEqual(support({}), { mode: 'none', environment: null, byDefault: false, userEvent: false });
-  // есть только react-dom
+  // only react-dom is present
   assert.deepEqual(support(installed('react', 'react-dom')), { mode: 'static', environment: null, byDefault: false, userEvent: false });
-  // DOM-окружение без Testing Library и Testing Library без окружения — всё ещё только рендер в строку
+  // a DOM environment without Testing Library and Testing Library without an environment still allow only a render to string
   assert.equal(support(installed('react-dom', 'jsdom')).mode, 'static');
   assert.equal(support(installed('react-dom', '@testing-library/react')).mode, 'static');
 
   assert.deepEqual(support({ ...installed('react-dom', '@testing-library/react', 'jsdom'), ...jsdomByDefault }), { mode: 'dom', environment: 'jsdom', byDefault: true, userEvent: false });
-  // окружение установлено, но по умолчанию тесты идут в node: понадобится директива в файле теста
+  // the environment is installed, but tests run in node by default: the test file will need a directive
   assert.deepEqual(support(installed('react-dom', '@testing-library/react', '@testing-library/user-event', 'happy-dom')), { mode: 'dom', environment: 'happy-dom', byDefault: false, userEvent: true });
-  // в настройках одно, установлено другое: верим тому, что установлено
+  // settings say one thing, another is installed: trust what is installed
   assert.deepEqual(support({ ...installed('react-dom', '@testing-library/react', 'happy-dom'), ...jsdomByDefault }), { mode: 'dom', environment: 'happy-dom', byDefault: false, userEvent: false });
 });
 
-test('вид файла: компонент — это разметка, а не расширение .tsx', () => {
+test('file kind: a component is markup, not the .tsx extension', () => {
   assert.equal(classify('src/Button.tsx', 'export const Button = ({ text }: Props) => <button type="button">{text}</button>;'), 'ui');
   assert.equal(classify('src/Icon.tsx', 'export const Icon = () => <svg width={16} />;'), 'ui');
   assert.equal(classify('src/List.tsx', 'export const List = () => (\n  <>\n    {items}\n  </>\n);'), 'ui');
-  // хранилище в .tsx: обобщённые типы — не разметка
+  // a store in .tsx: generic types are not markup
   assert.equal(classify('src/store/slice.tsx', "import { createSlice } from '@reduxjs/toolkit';\nconst initial: Array<string> = [];\nexport const slice = createSlice<State>({ name: 'swap' });"), 'logic');
   assert.equal(classify('src/api.tsx', 'export const load = () => fetch("/api");'), 'io');
   assert.equal(classify('src/hooks/useCart.ts', 'export const useCart = () => 1;'), 'hook');
@@ -39,7 +39,7 @@ test('вид файла: компонент — это разметка, а не
   assert.equal(classify('src/math.ts', 'export const sum = (a: number, b: number) => a + b;'), 'logic');
 });
 
-// Проект, где тесты в отдельном каталоге, компоненты в каталогах с index.tsx, импорт через алиасы.
+// A project with tests in a separate directory, components in directories with index.tsx, imports through aliases.
 const componentTest = [
   "import { renderToStaticMarkup } from 'react-dom/server';",
   "import { describe, expect, it, vi } from 'vitest';",
@@ -70,16 +70,16 @@ const project = (extra: Record<string, string> = {}): string => fixtureDir({
   ...extra,
 });
 
-test('компонент в проекте без DOM-окружения: тест — рендер в строку, как уже принято в проекте', () => {
+test('a component in a project without a DOM environment: the test renders to a string, as the project already does', () => {
   const ctx = buildContext(project(), 'src/app/components/Badge/index.tsx');
 
   assert.equal(ctx.kind, 'ui');
   assert.equal(ctx.ui?.mode, 'static');
-  // файл назван по каталогу компонента, в нём можно писать разметку, импорт — как в остальных тестах
+  // the file is named after the component directory, can hold markup, and imports like the other tests
   assert.equal(ctx.testPath, 'src/tests/internal/Badge.test.tsx');
   assert.equal(ctx.importSpecifier, '@components/Badge');
   assert.deepEqual(ctx.existingTests.map((t) => t.file), ['src/tests/internal/badgeLabel.test.tsx']);
-  // образец — тест другого компонента, хотя тест обычной функции короче
+  // the sample is another component's test, although the test of a plain function is shorter
   assert.equal(ctx.styleSample?.file, 'src/tests/internal/card.test.tsx');
 
   const text = renderContext(ctx);
@@ -90,7 +90,7 @@ test('компонент в проекте без DOM-окружения: тес
   assert.doesNotMatch(text, /testing-library\/react'|renderHook/);
 });
 
-test('компонент и хук в проекте с Testing Library: рендер в DOM, события, renderHook', () => {
+test('a component and a hook in a project with Testing Library: DOM render, events, renderHook', () => {
   const rtl = installed('@testing-library/react', 'jsdom');
   const component = renderContext(buildContext(project(rtl), 'src/app/components/Badge/index.tsx'));
   assert.match(component, /Test it with `render` and `screen` from '@testing-library\/react' in the `jsdom` environment; the project default is not a DOM, so the first line of the test file must be `\/\/ @vitest-environment jsdom`\. Find elements the way a user does: by role, label or text\./);
@@ -104,11 +104,11 @@ test('компонент и хук в проекте с Testing Library: рен�
 
   const hook = buildContext(project(rtl), 'src/app/hooks/useCart.ts');
   assert.equal(hook.kind, 'hook');
-  assert.equal(hook.testPath, 'src/tests/internal/useCart.test.tsx'); // обёртке с провайдером нужна разметка
+  assert.equal(hook.testPath, 'src/tests/internal/useCart.test.tsx'); // a wrapper with a provider needs markup
   assert.match(renderContext(hook), /The module under test is a React hook\. Test it with `renderHook` \(and `act` for updates\) from '@testing-library\/react'/);
 });
 
-test('обычный файл: про компоненты моделям ничего не говорится', () => {
+test('a regular file: the models are told nothing about components', () => {
   const ctx = buildContext(project(), 'src/app/helpers/round.ts');
   assert.equal(ctx.kind, 'logic');
   assert.equal(ctx.ui, null);
@@ -116,8 +116,8 @@ test('обычный файл: про компоненты моделям нич
   assert.doesNotMatch(renderContext(ctx), /React component|React hook|static render/);
 });
 
-test('что в очередь не берётся и что оговаривается в итоге', () => {
-  // компонент — если есть чем рендерить; хук — только с DOM-окружением и Testing Library
+test('what is not queued and what the summary notes', () => {
+  // a component only if there is something to render it with; a hook only with a DOM environment and Testing Library
   assert.equal(unsupportedReason('ui', 'static'), null);
   assert.equal(unsupportedReason('ui', 'dom'), null);
   assert.equal(unsupportedReason('ui', 'none'), 'React component: `react-dom` is not installed, so a test has nothing to render it with');
@@ -133,7 +133,7 @@ test('что в очередь не берётся и что оговарива�
   assert.equal(uiNote('ui', { ...staticOnly, mode: 'dom', environment: 'jsdom' }), null);
   assert.equal(uiNote('ui', null), null);
 
-  // оговорка попадает в итог по файлу
+  // the caveat gets into the file summary
   const summary = renderCoverSummary({ target: 'src/Badge.tsx', outcome: 'accepted', rounds: 1, testPath: 'src/Badge.test.tsx', suspectedDefects: [], finalTest: '', finalRun: null, transcript: [] }, { notes: [note!] });
   assert.ok(summary.includes(`- ${note}\n`), summary);
 });

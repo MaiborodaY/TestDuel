@@ -1,5 +1,5 @@
-// TestDuel — режим ветки (пул-реквеста): каким изменённым файлам нужны тесты и общий итог по ветке.
-// Пробелы считаются только в строках, изменённых относительно базовой ветки (отчёт gaps с --base).
+// TestDuel — branch (pull request) mode: which changed files need tests, and the overall branch summary.
+// Gaps are counted only in lines changed relative to the base branch (gaps report with --base).
 import type { FileKind, GapReport } from './gaps.ts';
 import { overlaps } from './git.ts';
 import { unsupportedReason } from './ui.ts';
@@ -9,9 +9,9 @@ import type { OrchestratorResult } from './orchestrator.ts';
 export interface ChangeTarget {
   file: string;
   kind: FileKind;
-  executable: number; // исполняемых изменённых строк
-  missed: number;     // из них не выполняет ни один существующий тест
-  survivors: number;  // мутантов в изменённых строках, которых тесты не заметили
+  executable: number; // executable changed lines
+  missed: number;     // of them, not executed by any existing test
+  survivors: number;  // mutants in changed lines that the tests did not detect
 }
 
 export interface ChangePlan {
@@ -21,13 +21,13 @@ export interface ChangePlan {
 
 export interface PlanOptions {
   maxFiles?: number;
-  only?: string;           // пользователь назвал файл сам (--target): берётся только он, и вид файла не ограничивается
-  ui?: UiSupport['mode'];  // чем проект может тестировать компоненты и хуки (ui.ts); не задано — ничем
+  only?: string;           // the user named the file (--target): only it is taken, and the file kind is not restricted
+  ui?: UiSupport['mode'];  // what the project can test components and hooks with (ui.ts); unset — nothing
 }
 
 export function planChanges(report: GapReport, { maxFiles = 5, only, ui = 'none' }: PlanOptions = {}): ChangePlan {
-  if (!report.changed) throw new Error('В отчёте нет сравнения с базовой веткой: он снят без --base.');
-  // файл → сколько мутантов в его изменённых строках проверено; файла нет — мутации по нему не запускались
+  if (!report.changed) throw new Error('The report has no comparison with a base branch: it was built without --base.');
+  // file → how many mutants in its changed lines were checked; file absent — no mutations were run on it
   const mutants = new Map(report.mutation?.status === 'ok' ? report.mutation.files.map((f) => [f.file, f.killed + f.survived + f.no_coverage] as const) : []);
 
   const omitted = report.mutation?.omitted_files ?? 0;
@@ -37,7 +37,7 @@ export function planChanges(report: GapReport, { maxFiles = 5, only, ui = 'none'
   for (const c of report.changed.source) {
     if (only && c.file !== only) continue;
     const missed = c.executable - c.covered;
-    // только в изменённых строках: отчёт мог быть снят с мутациями по целым файлам
+    // only in changed lines: the report may have been built with whole-file mutations
     const survivors = (report.mutation?.survivors ?? []).filter((s) => s.file === c.file && overlaps([s.line, s.line], c.changed)).length;
     const skip = (reason: string): void => { skipped.push({ file: c.file, reason }); };
 
@@ -52,7 +52,7 @@ export function planChanges(report: GapReport, { maxFiles = 5, only, ui = 'none'
     else targets.push({ file: c.file, kind: c.kind, executable: c.executable, missed, survivors });
   }
 
-  // сначала то, где тесты не доходят до изменений вовсе
+  // first, what the tests do not reach in the changes at all
   targets.sort((a, b) => b.missed - a.missed || b.survivors - a.survivors || a.file.localeCompare(b.file));
   for (const t of targets.splice(Math.max(0, maxFiles))) skipped.push({ file: t.file, reason: `over the limit of ${maxFiles} file(s) per run (--max-files)` });
   return { targets, skipped };
@@ -60,11 +60,11 @@ export function planChanges(report: GapReport, { maxFiles = 5, only, ui = 'none'
 
 export interface ChangeOutcome {
   target: ChangeTarget;
-  status: 'accepted' | 'not_accepted' | 'blocked' | 'planned'; // planned — пробный режим, до моделей не дошло
-  blockers: string[];             // почему не начинали (blocked)
+  status: 'accepted' | 'not_accepted' | 'blocked' | 'planned'; // planned — dry run, never reached the models
+  blockers: string[];             // why it was not started (blocked)
   testPath: string | null;
   result: OrchestratorResult | null;
-  dir: string;                    // каталог с подробностями по файлу, относительно общего итога
+  dir: string;                    // directory with per-file details, relative to the overall summary
 }
 
 function mutantsCell(o: ChangeOutcome): string {
@@ -82,7 +82,7 @@ function outcomeCell(o: ChangeOutcome, draft: boolean): string {
   return draft ? 'not accepted' : `needs a human (\`${reason ?? 'escalated'}\`)`;
 }
 
-// Общий итог по ветке (английский: уходит в отчёты и пул-реквесты).
+// Overall branch summary (in English: it goes into reports and pull requests).
 export function renderChangeSummary(report: GapReport, plan: ChangePlan, outcomes: ChangeOutcome[], { draft = false, dryRun = false, notes = [] }: { draft?: boolean; dryRun?: boolean; notes?: string[] } = {}): string {
   const git = report.repo.git;
   const changed = report.changed!;
@@ -107,7 +107,7 @@ export function renderChangeSummary(report: GapReport, plan: ChangePlan, outcome
     out.push('## Files', '');
     out.push('| File | Outcome | Changed lines run by tests | Mutants noticed in changed lines | New test | Details |', '|---|---|---|---|---|---|');
     for (const o of outcomes) {
-      // «до» — по существующим тестам, «после» — вместе с новым
+      // "before" — by the existing tests, "after" — together with the new one
       const after = o.result?.finalRun?.coverage?.changed;
       const before = `${o.target.executable - o.target.missed} of ${o.target.executable}`;
       const lines = o.result ? `${before} → ${after ? `${after.covered} of ${after.executable}` : '?'}` : before;

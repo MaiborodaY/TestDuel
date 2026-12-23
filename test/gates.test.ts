@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { evaluateGates, isAllowedTestPath } from '../src/gates.ts';
 import type { RunResult } from '../src/types.ts';
 
-test('isAllowedTestPath: пропускает только тесты внутри проекта', () => {
+test('isAllowedTestPath: allows only tests inside the project', () => {
   for (const ok of ['src/math.test.ts', 'a/b.spec.tsx', 'x.test.mjs', 'test-utils/factory.ts']) {
     assert.equal(isAllowedTestPath(ok), true, ok);
   }
@@ -22,7 +22,7 @@ const run = (over: Partial<RunResult>): RunResult => ({
   raw: { vitest_runs: [0, 0], stryker_exit: null }, ...over,
 });
 
-test('mutation обязательна на candidate-final и не требуется на fast', () => {
+test('mutation is required at candidate-final and not on fast', () => {
   assert.equal(evaluateGates({ runResult: run({}) }).passed, true);
   assert.deepEqual(evaluateGates({ runResult: run({ stage: 'candidate_final' }) }).blocking_failures, ['mutation_measured']);
 });

@@ -1,4 +1,4 @@
-// TestDuel — какие файлы целевого проекта считать исходниками и тестами.
+// TestDuel — which target project files count as sources and tests.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import path from 'node:path';
 export const SOURCE_RE = /\.[cm]?[jt]sx?$/;
 export const TEST_RE = /[.-](test|spec|bench)\.[cm]?[jt]sx?$|(^|\/)__tests__\//;
 
-// Файлы, которые видит git (tracked + untracked, но не ignored). null — каталог не под git.
+// Files git sees (tracked + untracked, but not ignored). null — the directory is not under git.
 export function listGitFiles(projectDir: string): string[] | null {
   const res = spawnSync('git', ['-C', projectDir, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (res.error || res.status !== 0) return null;
@@ -14,7 +14,7 @@ export function listGitFiles(projectDir: string): string[] | null {
   return files.length > 0 ? files : null;
 }
 
-// Файлы проекта без node_modules; вне git — обход каталога.
+// Project files without node_modules; outside git — a directory walk.
 export function listFiles(projectDir: string): string[] {
   const tracked = listGitFiles(projectDir);
   if (tracked) return tracked.filter((f) => !f.split('/').includes('node_modules'));
@@ -34,10 +34,10 @@ export function listFiles(projectDir: string): string[] {
 export type FileKind = 'logic' | 'io' | 'hook' | 'ui';
 
 const IO_RE = /\b(window|document|navigator|localStorage|sessionStorage|fetch|XMLHttpRequest|WebSocket)\b|from\s+['"]axios['"]/;
-// закрывающий или самозакрывающийся тег, фрагмент: в отличие от `<T>` это только разметка
+// closing or self-closing tag, fragment: unlike `<T>` this can only be markup
 const JSX_RE = /<\/[A-Za-z][\w.]*\s*>|\/>|<>/;
 
-// Что за файл: от этого зависит, чем его тестировать. В .tsx бывает и обычный код (хранилище, утилиты).
+// What kind of file: it determines what to test it with. A .tsx may also hold plain code (store, utilities).
 export function classify(file: string, source: string): FileKind {
   if (/\.[cm]?[jt]sx$/.test(file) && JSX_RE.test(source)) return 'ui';
   if (/(^|\/)use[A-Z][^/]*$/.test(file) || /from\s+['"]react['"]/.test(source)) return 'hook';

@@ -1,4 +1,4 @@
-// TestDuel — общие типы оркестратора.
+// TestDuel — shared orchestrator types.
 
 // ---- sandbox / run_result ----
 import type { RangeCoverage } from './coverage.ts';
@@ -7,7 +7,7 @@ import type { RepoChecks } from './repo-checks.ts';
 export interface Survivor {
   mutator: string;
   location: string;
-  replacement?: string; // на что заменили код (изменение, которого тесты не заметили)
+  replacement?: string; // what the code was replaced with (a change the tests did not detect)
   status: 'Survived' | 'NoCoverage';
 }
 
@@ -25,7 +25,7 @@ export interface CoverageResult {
   target_line: number | null;
   target_branch: number | null;
   target_funcs: number | null;
-  // Режим ветки: покрытие изменённых строк target (runSandbox с focus).
+  // Branch mode: coverage of the changed lines of target (runSandbox with focus).
   changed?: RangeCoverage;
 }
 
@@ -41,7 +41,7 @@ export interface RunResult {
   flaky: boolean;
   tests?: { total: number; failed: number };
   failures?: TestFailure[];
-  // Проверки самого репозитория (repo-checks.ts) и текст теста после форматтера: именно он запускался.
+  // The repository's own checks (repo-checks.ts) and the test text after the formatter: that is what ran.
   repo_checks?: RepoChecks;
   test_content?: string;
   coverage: CoverageResult | null;
@@ -75,12 +75,12 @@ export interface WriterFile {
   content: string;
 }
 
-// Тест, который по контракту обязан проходить, а на реальном коде падает. Writer не подгоняет его под
-// «зелёный», а убирает из файла и сообщает сюда; решает человек.
+// A test that must pass per the contract but fails on the real code. The writer does not bend it to
+// "green" but removes it from the file and reports it here; a human decides.
 export interface SuspectedDefect {
   title: string;
-  test_name: string;            // имя убранного теста, как в отчёте о падении
-  run_failure?: string | null;  // заполняет оркестратор: сообщение о падении этого теста в прогоне (null — не подтверждено)
+  test_name: string;            // name of the removed test, as in the failure report
+  run_failure?: string | null;  // filled by the orchestrator: this test's failure message in the run (null — not confirmed)
   contract: string;
   observed: string;
   test_code: string;
@@ -102,10 +102,10 @@ export interface CallWriterOptions {
   rules: string;
   currentTest?: string | null;
   verdict?: ReviewerVerdict | null;
-  plan?: TestIntent | null;   // первый тест: план, который writer составил сам
-  planFindings?: Finding[];   // и замечания reviewer к этому плану
-  testPath?: string;   // куда писать тест; по умолчанию рядом с target
-  context?: string;    // контекст репозитория (context.ts)
+  plan?: TestIntent | null;   // first test: the plan the writer made itself
+  planFindings?: Finding[];   // and the reviewer's findings on that plan
+  testPath?: string;   // where to write the test; next to target by default
+  context?: string;    // repository context (context.ts)
   model?: string;
 }
 
@@ -130,13 +130,13 @@ export interface ReviewerVerdict {
   invariant_corrected?: boolean;
 }
 
-// Вариант теста, который ревью уже одобрило, и замечания (о мутантах), ради которых writer менял его после этого.
+// A test variant the review already approved, and the (mutant) findings the writer changed it for since.
 export interface ApprovedTest {
   test: string;
   findings: Finding[];
 }
 
-// Замечание, которое writer отклонил, и его довод: reviewer должен согласиться или объяснить, в чём writer неправ.
+// A finding the writer rejected, with its argument: the reviewer must agree or explain where the writer is wrong.
 export interface WriterObjection {
   issue: string;
   rationale: string;
@@ -152,8 +152,8 @@ export interface CallReviewerOptions {
   context?: string;
   suspectedDefects?: SuspectedDefect[];
   writerObjections?: WriterObjection[];
-  previousFindings?: Finding[]; // замечания прошлого ревью этого теста: что не исправлено, повторяется с тем же id
-  approved?: ApprovedTest | null; // прошлый вариант уже одобрен: ревью только того, что изменилось с тех пор
+  previousFindings?: Finding[]; // findings of the previous review of this test: unfixed ones repeat with the same id
+  approved?: ApprovedTest | null; // previous variant already approved: review only what changed since
   model?: string;
   maxTokens?: number;
 }

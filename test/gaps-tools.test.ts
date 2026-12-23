@@ -1,5 +1,5 @@
-// Проект без coverage и Stryker: инструменты берутся из кэша TestDuel.
-// При первом запуске нужен доступ к npm; дальше кэш переиспользуется.
+// A project without coverage and Stryker: the tools come from the TestDuel cache.
+// The first run needs access to npm; after that the cache is reused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,17 +15,17 @@ process.env.TESTDUEL_CACHE_DIR = path.join(root, 'node_modules', '.cache', 'test
 
 function projectWithoutTools(): string {
   const dir = gitProject();
-  fs.rmSync(path.join(dir, 'node_modules')); // ссылка на общий node_modules → своя копия жёсткими ссылками
-  // realpath: будь node_modules у sample-project ссылкой, `cp -a` скопировал бы саму ссылку, и удаление ниже прошло бы по оригиналу
+  fs.rmSync(path.join(dir, 'node_modules')); // link to the shared node_modules → own copy made of hard links
+  // realpath: if sample-project's node_modules were a link, `cp -a` would copy the link itself, and the removal below would hit the original
   const cp = spawnSync('cp', ['-al', fs.realpathSync(path.join(sampleProject, 'node_modules')), path.join(dir, 'node_modules')]);
   assert.equal(cp.status, 0, String(cp.stderr));
-  assert.equal(fs.lstatSync(path.join(dir, 'node_modules')).isSymbolicLink(), false, 'удалять пакеты можно только из копии');
+  assert.equal(fs.lstatSync(path.join(dir, 'node_modules')).isSymbolicLink(), false, 'packages may only be removed from a copy');
   for (const pkg of ['@vitest/coverage-v8', '@stryker-mutator', '.bin/stryker']) fs.rmSync(path.join(dir, 'node_modules', pkg), { recursive: true });
   fs.rmSync(path.join(dir, 'stryker.config.json'));
   return dir;
 }
 
-test('покрытие и мутации работают без установки чего-либо в сам проект', () => {
+test('coverage and mutation work without installing anything into the project itself', () => {
   const dir = projectWithoutTools();
   const before = footprint(dir);
 
@@ -34,17 +34,17 @@ test('покрытие и мутации работают без установ�
   assert.equal(footprint(dir), before);
   assert.equal(fs.existsSync(path.join(dir, 'node_modules/@vitest/coverage-v8')), false);
   assert.equal(report.tools.from_cache, true);
-  assert.equal(report.tools.coverage, report.tools.vitest); // версии обязаны совпадать
+  assert.equal(report.tools.coverage, report.tools.vitest); // the versions must match
   assert.equal(report.base, null);
   assert.deepEqual(report.totals, { files: 1, files_never_loaded: 0, lines_total: report.totals.lines_total, lines_covered: report.totals.lines_total });
   assert.equal(report.mutation?.status, 'ok', report.mutation?.error);
   assert.deepEqual(report.mutation!.survivors.map((s) => [s.line, s.mutator]), [[23, 'EqualityOperator'], [24, 'EqualityOperator']]);
 });
 
-test('без Docker кэш инструментов не используется молча', () => {
+test('without Docker the tools cache is not used silently', () => {
   process.env.TESTDUEL_ISOLATION = 'process';
   try {
-    assert.throws(() => createWorkspace(sampleProject, { dir: '/nonexistent', links: [] }), /только в Docker/);
+    assert.throws(() => createWorkspace(sampleProject, { dir: '/nonexistent', links: [] }), /work only in Docker/);
   } finally {
     delete process.env.TESTDUEL_ISOLATION;
   }

@@ -1,5 +1,5 @@
-// TestDuel — отчёт о пробелах в тестах (без LLM): прогон тестов проекта с покрытием, сопоставление
-// с изменёнными строками и мутации там, где тесты есть. Целевой репозиторий только читается.
+// TestDuel — test gap report (no LLM): run the project's tests with coverage, match the result
+// against changed lines, and mutate where tests exist. The target repository is only read.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import type { FileKind } from './files.ts';
 
 const OUT = '.testduel';
 const SOURCE_GLOB = '**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}';
-// Не предмет тестирования. Фильтруем сами: свой coverage.exclude в проекте отменяет исключения vitest по умолчанию.
+// Not a subject of testing. We filter ourselves: a project's own coverage.exclude overrides vitest's default exclusions.
 const NOT_SOURCE_RE = /\.d\.[cm]?ts$|(^|\/)[^/]*\.config\.[cm]?[jt]s$|(^|\/)(__mocks__|mocks?)\/|(^|\/)mock\.[^/]+$/;
 
 export type { FileKind };
@@ -30,7 +30,7 @@ export interface FileGap {
 export interface ChangedFileGap {
   file: string;
   kind: FileKind;
-  measured: boolean; // false — файла нет в данных покрытия (исключён конфигом, только типы)
+  measured: boolean; // false — the file is absent from coverage data (excluded by config, type-only)
   changed: LineRange[];
   executable: number;
   covered: number;
@@ -57,8 +57,8 @@ export interface MutationFile {
 export interface MutationSummary {
   status: 'ok' | 'timeout' | 'failed';
   static_ignored: boolean;
-  omitted_files: number; // файлов сверх лимита, по которым мутации не запускались
-  mutants_run: number; // сколько мутантов Stryker реально проверял (до отбора по изменённым строкам)
+  omitted_files: number; // files over the limit, for which mutations were not run
+  mutants_run: number; // how many mutants Stryker actually checked (before narrowing to changed lines)
   scope: string[];
   duration_s: number;
   files: MutationFile[];
@@ -80,10 +80,10 @@ export interface GapReport {
 
 export interface AnalyzeOptions {
   projectDir: string;
-  base?: string;            // сравнить с веткой, как в пул-реквесте
-  mutation?: boolean;       // по умолчанию true
-  mutate?: string[];        // явный список файлов для мутаций
-  mutationTop?: number;     // режим репозитория: N файлов с наибольшим числом выполненных строк
+  base?: string;            // compare with a branch, as in a pull request
+  mutation?: boolean;       // true by default
+  mutate?: string[];        // explicit list of files to mutate
+  mutationTop?: number;     // repository mode: N files with the most executed lines
   maxMutationFiles?: number;
   testTimeoutMin?: number;
   mutationTimeoutMin?: number;
@@ -101,18 +101,18 @@ function readJSON(file: string): any {
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '');
 const tail = (s: string): string => stripAnsi(s).slice(-2000);
 
-// Грубая эвристика «насколько просто покрыть юнит-тестом»: компонент, хук, код с браузерными или
-// сетевыми API (нужны подмены) либо чистая логика.
+// A rough "how easy is it to unit-test" heuristic: component, hook, code with browser or
+// network APIs (needs test doubles), or pure logic.
 
-// без синтетических имён вроде (anonymous_3), (empty-report), <instance_members_initializer>
+// without synthetic names such as (anonymous_3), (empty-report), <instance_members_initializer>
 const named = (names: string[]): string[] => [...new Set(names.filter((n) => /^[\w$.#]+$/.test(n)))];
 const escapeGlob = (file: string): string => file.replace(/[[\]{}()*?!]/g, '\\$&');
 
 function runMutation(
   ws: ReturnType<typeof createWorkspace>, specs: string[], onlyLines: Map<string, LineRange[]> | null, timeoutMin: number, omitted: number,
 ): MutationSummary {
-  // Мутанты в коде уровня модуля (константы) требуют полного перезапуска тестов на каждый. В изменённых
-  // строках их немного — проверяем; на целых файлах пропускаем, иначе прогон растягивается.
+  // Mutants in module-level code (constants) need a full test restart for each one. Changed lines
+  // have few of them, so we check them; on whole files we skip them, or the run drags on.
   const ignoreStatic = onlyLines ? [] : ['--ignoreStatic'];
   const reportFile = path.join(ws.dir, 'reports', 'mutation', 'mutation.json');
   fs.rmSync(reportFile, { force: true });
@@ -147,7 +147,7 @@ function runMutation(
       score: valid === 0 ? null : Number(((detected / valid) * 100).toFixed(1)),
     });
   }
-  // Файл был в области, но мутировать в его изменённых строках нечего: это тоже результат измерения.
+  // The file was in scope but its changed lines have nothing to mutate: that is a measurement too.
   for (const file of onlyLines?.keys() ?? []) {
     if (!files.some((f) => f.file === file)) files.push({ file, killed: 0, survived: 0, no_coverage: 0, ignored: 0, score: null });
   }
@@ -160,11 +160,11 @@ export function analyzeGaps(opts: AnalyzeOptions): GapReport {
   const projectDir = fs.realpathSync(opts.projectDir);
   const depsDir = realNodeModules(projectDir);
   const tools = ensureAnalysisTools(depsDir);
-  const changes = opts.base ? changedLines(projectDir, opts.base) : null; // до прогона: ошибка в ref не должна стоить минут
+  const changes = opts.base ? changedLines(projectDir, opts.base) : null; // before the run: a bad ref must not cost minutes
 
   const ws = createWorkspace(projectDir, tools);
   try {
-    log('Запускаю тесты проекта с покрытием...');
+    log('Running the project tests with coverage...');
     const started = Date.now();
     const run = runTool(ws, 'vitest', [
       'run', '--coverage.enabled', '--coverage.provider=v8', '--coverage.reporter=json',
@@ -173,13 +173,13 @@ export function analyzeGaps(opts: AnalyzeOptions): GapReport {
     ], { timeoutMs: (opts.testTimeoutMin ?? 15) * 60_000 });
     const duration_s = Math.round((Date.now() - started) / 1000);
 
-    // Не запустилось ≠ тесты упали: отчёт о пробелах по несостоявшемуся прогону не строим.
-    if (run.timedOut) throw new Error('Тесты не уложились в лимит времени; отчёт не построен.');
+    // Did not start ≠ tests failed: no gap report is built from a run that never happened.
+    if (run.timedOut) throw new Error('The tests exceeded the time limit; no report was built.');
     const vitest = readJSON(path.join(ws.dir, OUT, 'vitest.json'));
-    if (!vitest) throw new Error(`Vitest не дал отчёта: тесты не запустились.\n${tail(run.output)}`);
-    if (!vitest.numTotalTests) throw new Error('Vitest не нашёл ни одного теста; по пустому прогону отчёт не строится.');
+    if (!vitest) throw new Error(`Vitest produced no report: the tests did not start.\n${tail(run.output)}`);
+    if (!vitest.numTotalTests) throw new Error('Vitest found no tests; no report is built from an empty run.');
     const coverageJson = readJSON(path.join(ws.dir, OUT, 'coverage', 'coverage-final.json'));
-    if (!coverageJson) throw new Error(`Нет данных покрытия.\n${tail(run.output)}`);
+    if (!coverageJson) throw new Error(`No coverage data.\n${tail(run.output)}`);
 
     const root = workspaceRoot(ws);
     const failures: { file: string; name: string }[] = [];
@@ -194,7 +194,7 @@ export function analyzeGaps(opts: AnalyzeOptions): GapReport {
     const kindOf = (file: string): FileKind => {
       if (!kinds.has(file)) {
         let source = '';
-        try { source = fs.readFileSync(path.join(ws.dir, file), 'utf8'); } catch { /* файл мог быть удалён */ }
+        try { source = fs.readFileSync(path.join(ws.dir, file), 'utf8'); } catch { /* the file may have been deleted */ }
         kinds.set(file, classify(file, source));
       }
       return kinds.get(file)!;
@@ -229,7 +229,7 @@ export function analyzeGaps(opts: AnalyzeOptions): GapReport {
       changed.tests.sort();
     }
 
-    // Мутации информативны только там, где тесты уже есть: непокрытый код и так в отчёте о покрытии.
+    // Mutations tell something only where tests already exist: uncovered code is in the coverage report anyway.
     let specs: string[] = [];
     let omitted = 0;
     let onlyLines: Map<string, LineRange[]> | null = null;
@@ -244,14 +244,14 @@ export function analyzeGaps(opts: AnalyzeOptions): GapReport {
         onlyLines = new Map(targets.map((c) => [c.file, c.changed]));
         specs = targets.flatMap((c) => c.changed.map(([s, e]) => `${escapeGlob(c.file)}:${s}-${e}`));
       } else if (opts.mutationTop) {
-        // файлы, где тесты вызывают хотя бы одну функцию: в файлах из одних констант мутировать нечего
+        // files where tests call at least one function: files of constants only have nothing to mutate
         const called = (f: FileGap): boolean => coverage.get(f.file)!.functions.some((fn) => fn.count > 0);
         specs = files.filter(called).sort((a, b) => b.lines_covered - a.lines_covered).slice(0, opts.mutationTop).map((f) => escapeGlob(f.file));
       }
     }
     let mutation: MutationSummary | null = null;
     if (specs.length > 0) {
-      log(`Запускаю мутационные тесты (${specs.length} участков кода)...`);
+      log(`Running mutation tests (${specs.length} code section(s))...`);
       mutation = runMutation(ws, specs, onlyLines, opts.mutationTimeoutMin ?? 20, omitted);
     }
 

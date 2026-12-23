@@ -1,4 +1,4 @@
-// TestDuel — недостающие тесты для одного файла целевого репозитория: то, что не требует моделей.
+// TestDuel — missing tests for one file of the target repository: the part that needs no models.
 import { describeSurvivor } from './gates.ts';
 import { formatRanges } from './git.ts';
 import { describeChecks, describeProblems } from './repo-checks.ts';
@@ -7,8 +7,8 @@ import type { TargetContext } from './context.ts';
 import type { OrchestratorDeps, OrchestratorResult } from './orchestrator.ts';
 import type { Finding, RunResult } from './types.ts';
 
-// Проверка до первого платного запроса: тест на месте будущего файла видит target, а уже существующие
-// тесты этого файла проходят. Иначе модели будут исправлять то, что исправить не могут.
+// Check before the first paid request: a test in the future file's place sees the target, and the existing
+// tests of this file pass. Otherwise the models will try to fix what they cannot fix.
 export function smokeTest(projectDir: string, ctx: TargetContext): RunResult {
   const content = [
     "import { expect, it } from 'vitest';",
@@ -25,16 +25,16 @@ export function smokeTest(projectDir: string, ctx: TargetContext): RunResult {
   });
 }
 
-// Почему пробный тест не годится; пусто — можно начинать.
+// Why the trial test is unusable; empty — we can start.
 export function smokeProblems(run: RunResult): string[] {
   const problems = run.tests_pass ? [] : (run.failures ?? []).map((f) => `${f.test}: ${f.message}`);
   if (run.repo_checks) problems.push(...describeProblems(run.repo_checks, 'types'), ...describeProblems(run.repo_checks, 'lint'));
   return problems;
 }
 
-// Цикл без моделей: вместо writer — готовые файлы теста (по одному на раунд), вместо reviewer — простое
-// правило: пока есть следующий черновик, каждый незамеченный мутант считается дырой. Остаётся всё
-// объективное: прогон, ворота, мутации. Так можно проверить собственный тест и увидеть ход цикла без ключей.
+// Model-free loop: ready test files instead of the writer (one per round), and instead of the reviewer a simple
+// rule: while a next draft exists, every undetected mutant counts as a hole. Everything objective
+// remains: run, gates, mutations. This lets you check your own test and watch the loop without API keys.
 export function draftModels(testPath: string, drafts: string[]): OrchestratorDeps {
   let used = 0;
   return {
@@ -60,8 +60,8 @@ export function draftModels(testPath: string, drafts: string[]): OrchestratorDep
 
 const fence = (code: string): string[] => ['```ts', code.trim(), '```', ''];
 
-// Итог для человека (английский: уходит в отчёты и пул-реквесты).
-// draft: тест взят из файла, моделей не было (draftModels).
+// Summary for a human (in English: it goes into reports and pull requests).
+// draft: the test was taken from a file, no models were involved (draftModels).
 export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes = [] }: { draft?: boolean; notes?: string[] } = {}): string {
   const run = r.finalRun;
   const last = <T>(type: string): T | undefined => r.transcript.filter((e) => e.type === type).at(-1) as T | undefined;

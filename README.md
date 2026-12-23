@@ -1,167 +1,168 @@
 # TestDuel
 
-TestDuel находит в репозитории код, который не проверен тестами, и пишет недостающие тесты.
-Тест пишет одна модель, проверяет другая, но решают не они: каждый тест запускается, и считается, что он на самом деле ловит.
+TestDuel finds untested code in a repository and writes the missing tests.
+One model writes a test and another reviews it, but neither decides: every test is run, and what it actually catches is measured.
 
-**Статус:** прототип для ручного локального запуска. Работает с проектами на TypeScript и JavaScript, где тесты написаны на Vitest.
+**Status:** a prototype for manual local runs. It works with TypeScript and JavaScript projects whose tests are written in Vitest.
 
-## Как это работает
+## How it works
 
 ```mermaid
 flowchart TD
-    A[Анализ: какие строки существующие тесты не выполняют] --> B[Writer пишет тест по правилам]
-    B --> C[Прогон в контейнере: тесты дважды, типы, форматирование, покрытие]
-    C -->|не прошёл| B
-    C -->|прошёл| D[Reviewer проверяет тест]
-    D -->|замечания| B
-    D -->|одобрил| E[Мутации: код нарочно ломают в мелочах]
-    E -->|важная поломка не замечена| B
-    E -->|всё замечено или остаток безвреден| F[Тест принят]
-    B -.->|раунды кончились или модели зашли в тупик| G[Остановка: решает человек]
+    A[Analysis: which lines the existing tests do not execute] --> B[The writer writes a test by the rules]
+    B --> C[Run in a container: tests twice, types, formatting, coverage]
+    C -->|failed| B
+    C -->|passed| D[The reviewer reviews the test]
+    D -->|findings| B
+    D -->|approved| E[Mutations: the code is deliberately broken in small ways]
+    E -->|an important break went undetected| B
+    E -->|everything detected or the rest is harmless| F[Test accepted]
+    B -.->|out of rounds or the models are deadlocked| G[Stop: a human decides]
 ```
 
-1. **Анализ.** TestDuel запускает существующие тесты проекта и смотрит, какие строки они не выполняют. Модели на этом шаге не нужны.
-2. **Тест.** Writer (модель OpenAI) пишет новый файл теста по правилам из `rules/`.
-3. **Прогон.** Тест запускается в контейнере без сети: проходит ли он дважды подряд, сходятся ли типы, что он покрывает. Тест форматируется и проверяется инструментами самого проекта (Prettier, ESLint, `tsc`), если они в нём настроены.
-4. **Ревью.** Reviewer (модель Anthropic или вторая модель OpenAI) проверяет тест по правилам.
-5. **Мутации.** Stryker вносит в код мелкие поломки, например меняет `<` на `<=`. Каждая такая поломка называется мутантом. Если тесты после неё по-прежнему проходят, значит, это место они не проверяют. Reviewer решает, какие из незамеченных мутантов важны, и они возвращаются writer.
+1. **Analysis.** TestDuel runs the project's existing tests and sees which lines they do not execute. No model is needed at this step.
+2. **Test.** The writer (an OpenAI model) writes a new test file by the rules in `rules/`.
+3. **Run.** The test runs in a container without network access: does it pass twice in a row, do the types check, what does it cover. The test is formatted and checked with the project's own tools (Prettier, ESLint, `tsc`) if the project has them set up.
+4. **Review.** The reviewer (an Anthropic model or a second OpenAI model) reviews the test against the rules.
+5. **Mutations.** Stryker makes small breaks in the code, for example it changes `<` to `<=`. Each such break is called a mutant. If the tests still pass after it, they do not check that place. The reviewer decides which undetected mutants matter, and those go back to the writer.
 
-Цикл заканчивается принятым тестом или остановкой, после которой решает человек. В обоих случаях в итоге есть цифры: сколько строк выполняется и сколько мутантов замечено.
+The loop ends with an accepted test or with a stop, after which a human decides. Either way the result comes with numbers: how many lines are executed and how many mutants are detected.
 
-## Что нужно
+## Requirements
 
-- Node.js 22, Docker (запущенный) и git.
-- В целевом репозитории: установленные зависимости (`node_modules`) и тесты на Vitest.
-- Ключи моделей: OpenAI для writer и Anthropic для reviewer. Можно обойтись одним ключом OpenAI (`REVIEWER_PROVIDER=openai`), но тогда пишет и проверяет одна компания.
+- Node.js 22, Docker (running) and git.
+- In the target repository: installed dependencies (`node_modules`) and tests in Vitest.
+- Model API keys: OpenAI for the writer and Anthropic for the reviewer. One OpenAI key is enough (`REVIEWER_PROVIDER=openai`), but then the same company writes and reviews.
 
-Coverage и Stryker в целевой проект ставить не нужно: TestDuel держит их в своём кэше (`~/.cache/testduel`), при первом запуске скачивает через npm и в проект не добавляет.
+You do not need to install coverage or Stryker in the target project: TestDuel keeps them in its own cache (`~/.cache/testduel`), downloads them through npm on the first run and does not add them to the project.
 
-Отчёт о пробелах и пробные режимы (`--dry-run`, `--draft`) работают без ключей.
+The gap report and the trial modes (`--dry-run`, `--draft`) work without keys.
 
-## Установка
+## Installation
 
 ```bash
 git clone https://github.com/MaiborodaY/TestDuel.git
 cd TestDuel
 npm ci
-(cd sample-project && npm ci)   # нужно для npm test и демо
-cp .env.example .env            # впишите ключи и модели; .env в git не попадает
+(cd sample-project && npm ci)   # needed for npm test and the demos
+cp .env.example .env            # fill in the keys and models; .env is not committed
 ```
 
-## Команды
+## Commands
 
-Во всех командах `--repo` — путь к целевому репозиторию. Он только читается.
+In every command `--repo` is the path to the target repository. It is only read.
 
-### Отчёт о пробелах (без моделей)
+### Gap report (no models)
 
 ```bash
-npm run gaps -- --repo ../your-repo                      # весь репозиторий
-npm run gaps -- --repo ../your-repo --base origin/main   # только изменения текущей ветки, как в пул-реквесте
+npm run gaps -- --repo ../your-repo                      # the whole repository
+npm run gaps -- --repo ../your-repo --base origin/main   # only the changes of the current branch, as in a pull request
 ```
 
-Результат — `report.md` и `report.json` в `runs/gaps/`: какие файлы и строки тесты не выполняют, а для части файлов — какие мутанты они не замечают.
+The result is `report.md` and `report.json` in `runs/gaps/`: which files and lines the tests do not execute and, for some of the files, which mutants they do not detect.
 
-| Параметр | Что делает |
+| Option | What it does |
 |---|---|
-| `--mutate a.ts,b.ts` | мутации только для этих файлов |
-| `--mutation-top N` | мутации для N файлов, в которых тесты выполняют больше всего строк |
-| `--no-mutation` | без мутаций, только покрытие (быстрее) |
-| `--out <dir>` | куда положить отчёт |
+| `--mutate a.ts,b.ts` | mutation testing only for these files |
+| `--mutation-top N` | mutation testing for the N files in which the tests execute the most lines |
+| `--no-mutation` | no mutation testing, coverage only (faster) |
+| `--out <dir>` | where to put the report |
 
-### Тест для одного файла
+### A test for one file
 
 ```bash
-npm run cover -- --repo ../your-repo --target src/path/to/file.ts --dry-run   # без моделей: что уйдёт в запрос
-npm run cover -- --repo ../your-repo --target src/path/to/file.ts             # с моделями, платно
+npm run cover -- --repo ../your-repo --target src/path/to/file.ts --dry-run   # no models: what would go into the request
+npm run cover -- --repo ../your-repo --target src/path/to/file.ts             # with models, costs money
 ```
 
-### Тесты на изменения ветки
+### Tests for the changes of a branch
 
 ```bash
-npm run cover -- --repo ../your-repo --base origin/main --dry-run   # план: какие файлы возьмём, какие нет и почему
-npm run cover -- --repo ../your-repo --base origin/main             # с моделями, платно
+npm run cover -- --repo ../your-repo --base origin/main --dry-run   # the plan: which files are taken, which are not and why
+npm run cover -- --repo ../your-repo --base origin/main             # with models, costs money
 ```
 
-В этом режиме проверяются только изменённые строки: и покрытие, и мутации считаются по ним.
+In this mode only the changed lines are checked: both coverage and mutations are counted on them.
 
-| Параметр | Что делает |
+| Option | What it does |
 |---|---|
-| `--dry-run` | модели не вызываются; сохраняется точный текст первого запроса |
-| `--max-files N` | не больше N файлов за запуск (по умолчанию 5) |
-| `--max-rounds N` | не больше N раундов на файл (по умолчанию 4) |
-| `--target <файл>` вместе с `--base` | только этот файл из изменений ветки |
-| `--draft <тест>` | вместо writer берётся готовый файл теста, reviewer не вызывается |
-| `--drafts <каталог>` | то же для ветки: тесты лежат в каталоге по путям новых тестов |
-| `--report <report.json>` | готовый отчёт `gaps` вместо нового анализа |
-| `--out <dir>` | куда положить результаты |
+| `--dry-run` | no model is called; the exact text of the first request is saved |
+| `--max-files N` | at most N files per run (5 by default) |
+| `--max-rounds N` | at most N rounds per file (4 by default) |
+| `--target <file>` together with `--base` | only this file out of the branch changes |
+| `--draft <test>` | a ready test file is used instead of the writer; the reviewer is not called |
+| `--drafts <dir>` | the same for a branch: the tests lie in the directory under the paths of the new tests |
+| `--report <report.json>` | a ready `gaps` report instead of a new analysis |
+| `--out <dir>` | where to put the results |
 
-Через `--draft` можно прогнать и собственный тест: он пройдёт те же проверки, что и тест от модели.
+With `--draft` you can also run a test of your own: it goes through the same checks as a test from a model.
 
-## Что получается
+## Output
 
-Всё складывается в `runs/cover/…`; в целевой репозиторий TestDuel ничего не записывает.
+Everything goes to `runs/cover/…`; TestDuel writes nothing to the target repository.
 
-| Файл или папка | Что в нём |
+| File or folder | What is in it |
 |---|---|
-| `summary.md` | итог: что принято, что нет, цифры покрытия и мутаций, незамеченные мутанты, последние замечания reviewer |
-| `tests/` | принятые тесты по тем путям, где они должны лежать в репозитории |
-| `not-accepted/` | тесты, которые цикл не принял: их смотрит человек |
-| `files/NN-…/` | по каждому файлу: контекст для моделей, итог и полный ход цикла; при `--dry-run` — текст первого запроса |
+| `summary.md` | the outcome: what was accepted and what was not, coverage and mutation numbers, undetected mutants, the reviewer's last findings |
+| `tests/` | accepted tests under the paths where they belong in the repository |
+| `not-accepted/` | tests the loop did not accept: a human looks at them |
+| `files/NN-…/` | for each file: the context for the models, the outcome and the full course of the loop; with `--dry-run`, the text of the first request |
 
-В режиме одного файла папок `tests/` и `files/` нет: тест лежит в папке результата по своему пути. Чтобы взять принятые тесты, скопируйте их в репозиторий; точную команду TestDuel печатает в конце запуска.
+In single-file mode there are no `tests/` and `files/` folders: the test lies in the result folder under its own path. To take the accepted tests, copy them into the repository; TestDuel prints the exact command at the end of the run.
 
-Итог по файлу бывает двух видов:
+A file ends in one of two ways:
 
-- **accepted** — тест проходит, reviewer его одобрил, мутации измерены.
-- **escalated** — цикл остановился: кончились раунды или модели зашли в тупик. Тест и цифры по нему сохранены, решение за человеком.
+- **accepted**: the test passes, the reviewer approved it, mutations were measured.
+- **escalated**: the loop stopped because the rounds ran out or the models were deadlocked. The test and its numbers are saved, and the decision is up to a human.
 
-## Правила для моделей
+## Rules for the models
 
-- `rules/writer.md` и `rules/reviewer.md` — правила ролей, входят в репозиторий.
-- Общие принципы тестирования вашей команды — отдельный необязательный файл. Положите его в `rules/AUTOMATED_TESTING_GUIDELINES.md` (путь в `.gitignore`) или укажите в `TESTDUEL_GUIDELINES`. Он добавляется к правилам обеих ролей.
+- `rules/writer.md` and `rules/reviewer.md` are the role rules; they are part of the repository.
+- Your team's testing guidelines are a separate, optional file. Put it at `rules/AUTOMATED_TESTING_GUIDELINES.md` (the path is in `.gitignore`) or name it in `TESTDUEL_GUIDELINES`. It is added to the rules of both roles.
 
-Кроме правил модели получают контекст проекта: где лежат тесты, как их принято писать, какие у проекта псевдонимы путей и чем он тестирует компоненты.
+Besides the rules, the models get the context of the project: where the tests live, how they are usually written, which path aliases the project has and what it tests components with.
 
-## Безопасность
+## Security
 
-- Сгенерированные тесты исполняются в Docker: без сети, без ключей в окружении, проект — временная копия, `node_modules` только для чтения.
-- Целевой репозиторий только читается.
-- Провайдерам моделей уходят: исходник целевого файла, связанные с ним модули (до 500 строк), существующие тесты этого файла, один тест-образец и правила. `--dry-run` сохраняет точный текст запроса, его можно прочитать до платного запуска.
-- Ключи читаются только из `.env`.
-- `TESTDUEL_ISOLATION=process` запускает тесты без Docker. Сгенерированный код тогда может читать ваши файлы, поэтому режим годится только для отладки.
+- Generated tests are executed in Docker: no network, no keys in the environment, the project is a temporary copy, `node_modules` is read-only.
+- The target repository is only read.
+- The model providers receive: the source of the target file, the modules related to it (up to 500 lines), the existing tests of that file, one sample test and the rules. `--dry-run` saves the exact text of the request, so you can read it before a paid run.
+- Keys are read only from `.env`.
+- `TESTDUEL_ISOLATION=process` runs the tests without Docker. Generated code can then read your files, so this mode is suitable only for debugging.
 
-## Ограничения
+## Limitations
 
-- Только TypeScript и JavaScript с Vitest.
-- С настоящими моделями инструмент проверен мало: принят один тест на одном файле. Reviewer на Claude с настоящим ключом не проверялся.
-- Компоненты React тестируются тем, что установлено в проекте. Есть Testing Library и jsdom или happy-dom — тест пишется через них (режим не проверен запуском). Есть только `react-dom` — тест рендерит компонент в строку: без событий и эффектов. Хуки берутся в работу только при наличии DOM-окружения.
-- На один файл пишется один новый файл теста; существующие тесты не изменяются.
-- Настройки ESLint, Prettier и `tsc` берутся только из корня проекта; монорепозитории с настройками по пакетам не поддержаны.
-- Учёта стоимости нет. На файл уходит несколько минут.
-- Тесты не доставляются в репозиторий автоматически: ни ветки, ни пул-реквеста TestDuel не создаёт.
+- TypeScript and JavaScript with Vitest only.
+- The tool has had little testing with real models: one test on one file has been accepted. The reviewer on Claude has not been tried with a real key.
+- The requests to the models and the role rules were translated from Russian to English after that run. The loop has not been run with real models since.
+- React components are tested with what the project has installed. With Testing Library and jsdom or happy-dom, the test is written with them (this mode has not been verified by a run). With only `react-dom`, the test renders the component to a string: no events and no effects. Hooks are taken only when a DOM environment is available.
+- One new test file is written per source file; existing tests are not changed.
+- ESLint, Prettier and `tsc` settings are taken only from the project root; monorepos with per-package settings are not supported.
+- There is no cost accounting. A file takes several minutes.
+- Tests are not delivered to the repository automatically: TestDuel creates neither a branch nor a pull request.
 
-## Разработка
+## Development
 
 ```bash
-npm test            # тесты самого инструмента на заглушках вместо моделей; нужен Docker, ключи не нужны, около трёх минут
-npm run typecheck   # проверка типов
-npm run m1          # демо на sample-project: прогон в контейнере без моделей (m2 — ворота, m3–m5 — с моделями)
+npm test            # the tool's own tests, with stubs instead of models; needs Docker, no keys, about three minutes
+npm run typecheck   # type check
+npm run m1          # a demo on sample-project: a run in a container without models (m2: the gates, m3–m5: with models)
 ```
 
-| Где | Что |
+| Where | What |
 |---|---|
-| `run-gaps.ts`, `run-cover.ts` | две команды |
-| `src/gaps.ts`, `src/gaps-report.ts` | анализ пробелов и отчёт |
-| `src/orchestrator.ts` | цикл writer → прогон → reviewer → мутации |
-| `src/sandbox.ts`, `src/repo-checks.ts` | прогон в контейнере и проверки инструментами проекта |
-| `src/gates.ts` | условия, без которых тест не принимается |
-| `src/context.ts`, `src/ui.ts` | контекст проекта для моделей |
-| `src/pr.ts` | какие изменённые файлы ветки нуждаются в тестах |
-| `src/writer-openai.ts`, `src/reviewer-claude.ts`, `src/reviewer-openai.ts` | запросы к моделям |
-| `test/` | тесты инструмента |
-| `sample-project/` | маленький проект для тестов и демо |
+| `run-gaps.ts`, `run-cover.ts` | the two commands |
+| `src/gaps.ts`, `src/gaps-report.ts` | gap analysis and the report |
+| `src/orchestrator.ts` | the loop: writer → run → reviewer → mutations |
+| `src/sandbox.ts`, `src/repo-checks.ts` | the run in a container and the checks with the project's tools |
+| `src/gates.ts` | the conditions a test must meet to be accepted |
+| `src/context.ts`, `src/ui.ts` | the project context for the models |
+| `src/pr.ts` | which changed files of a branch need tests |
+| `src/writer-openai.ts`, `src/reviewer-claude.ts`, `src/reviewer-openai.ts` | the requests to the models |
+| `test/` | the tool's tests |
+| `sample-project/` | a small project for the tests and demos |
 
-## Документы
+## Documents
 
-- [PROJECT_STATE.md](PROJECT_STATE.md) — журнал разработки: что и почему сделано, что проверено, а что нет.
-- [docs/testduel-spec.md](docs/testduel-spec.md) — исходная спецификация. Реализация от неё местами отступает; отступления описаны в журнале.
+- [PROJECT_STATE.md](PROJECT_STATE.md): the development journal. What was built and why, what has been verified and what has not.
+- [docs/testduel-spec.md](docs/testduel-spec.md): the original specification. The implementation departs from it in places; the departures are described in the journal.

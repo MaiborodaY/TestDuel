@@ -1,5 +1,5 @@
-// Проверки репозитория с подставными prettier и eslint (форматы вывода — как у настоящих).
-// Запуск без Docker: подставные инструменты лежат в node_modules фикстуры на хосте.
+// Repository checks with fake prettier and eslint (output formats as in the real ones).
+// Run without Docker: the fake tools sit in the fixture's node_modules on the host.
 process.env.TESTDUEL_ISOLATION = 'process';
 
 import { test } from 'node:test';
@@ -13,7 +13,7 @@ import { createWorkspace } from '../src/sandbox.ts';
 import type { CallReviewerOptions, ReviewerVerdict, RunResult } from '../src/types.ts';
 import { fixtureDir, projectCopy, sampleProject, stubWriter } from './helpers.ts';
 
-// prettier --write <file>: убирает пробелы в конце строк; файл с маркером SYNTAX «не разбирается».
+// prettier --write <file>: strips trailing whitespace; a file with the SYNTAX marker "fails to parse".
 const fakePrettier = `#!/usr/bin/env node
 const fs = require('node:fs');
 const file = process.argv.at(-1);
@@ -23,7 +23,7 @@ fs.writeFileSync(file, text.replace(/[ \\t]+$/gm, ''));
 console.log(file + ' 12ms');
 `;
 
-// eslint --fix --format json <file>: чинит var → let, ругается на console.log (ошибка) и TODO (предупреждение).
+// eslint --fix --format json <file>: fixes var → let, complains about console.log (error) and TODO (warning).
 const fakeEslint = `#!/usr/bin/env node
 const fs = require('node:fs');
 const file = process.argv.at(-1);
@@ -67,37 +67,37 @@ function check(files: Record<string, string>, testPath: string, content: string)
   }
 }
 
-test('форматтер и автоисправления меняют файл; ошибки линтера блокируют, предупреждения — нет', () => {
+test('the formatter and autofixes change the file; linter errors block, warnings do not', () => {
   const { checks, after } = check(configured, 'src/a.test.ts', 'var x = 1;   \n// TODO later\nconsole.log(x);\n');
 
   assert.equal(after, 'let x = 1;\n// TODO later\nconsole.log(x);\n');
   assert.equal(checks.format, 'applied');
   assert.deepEqual(checks.lint, { status: 'failed', problems: [{ line: 3, column: 1, code: 'no-console', message: 'Unexpected console statement.' }] });
-  assert.equal(checks.types.status, 'skipped'); // в фикстуре нет tsconfig.json
+  assert.equal(checks.types.status, 'skipped'); // the fixture has no tsconfig.json
 
   const run = { tests_pass: true, flaky: false, stage: 'fast', coverage: null, mutation: null, raw: {}, repo_checks: checks } as unknown as RunResult;
   assert.deepEqual(evaluateGates({ runResult: run }).blocking_failures, ['lint_ok']);
 });
 
-test('чистый файл проходит, и это видно в отчёте', () => {
+test('a clean file passes, and the report shows it', () => {
   const { checks, after } = check(configured, 'src/a.test.ts', 'let x = 1;\n');
   assert.equal(after, 'let x = 1;\n');
   assert.equal(describeChecks(checks), "types not checked (the repository has no TypeScript configuration); lint ok; already matches the repository's Prettier");
 });
 
-test('файл, исключённый настройками линтера проекта, не проверяется и не блокирует', () => {
+test('a file excluded by the project linter settings is not checked and does not block', () => {
   const { checks } = check(configured, 'src/ignored.test.ts', 'console.log(1);\n');
   assert.deepEqual(checks.lint, { status: 'skipped', reason: "the repository's ESLint configuration ignores this file", problems: [] });
 });
 
-test('инструмент установлен, но не настроен — проверка не навязывается', () => {
+test('a tool is installed but not configured: the check is not imposed', () => {
   const { checks, after } = check({}, 'src/a.test.ts', 'var x = 1;   \nconsole.log(x);\n');
   assert.equal(after, 'var x = 1;   \nconsole.log(x);\n');
   assert.equal(checks.format, 'skipped');
   assert.equal(checks.lint.reason, 'the repository has no ESLint configuration');
 });
 
-test('сбой самого линтера или форматтера не выдаётся за ошибку в тесте', () => {
+test('a crash of the linter or formatter itself is not reported as an error in the test', () => {
   const crashed = check(configured, 'src/a.test.ts', '// CRASH\n').checks;
   assert.equal(crashed.lint.status, 'skipped');
   assert.match(crashed.lint.reason ?? '', /ESLint did not produce a report: .*Oops! Something went wrong/);
@@ -105,14 +105,14 @@ test('сбой самого линтера или форматтера не вы
   assert.equal(check(configured, 'src/a.test.ts', '// SYNTAX   \n').checks.format, 'skipped');
 });
 
-test('какие проверки есть в проекте', () => {
+test('which checks the project has', () => {
   assert.deepEqual(detectRepoTools(sampleProject, path.join(sampleProject, 'node_modules')), { prettier: false, eslint: false, tsc: true });
   const dir = withBins(fixtureDir({ 'package.json': '{"prettier": {}, "eslintConfig": {}}' }));
   assert.deepEqual(detectRepoTools(dir, path.join(dir, 'node_modules')), { prettier: true, eslint: true, tsc: false });
 });
 
-test('текст после форматтера проекта становится тестом: его видит reviewer, он же попадает в итог', async () => {
-  // node_modules sample-project плюс подставной prettier
+test('the text after the project formatter becomes the test: the reviewer sees it, and it goes into the result', async () => {
+  // node_modules sample-project plus a fake prettier
   const projectDir = projectCopy({ '.prettierrc': '{}' });
   const real = path.join(sampleProject, 'node_modules');
   const nodeModules = path.join(projectDir, 'node_modules');

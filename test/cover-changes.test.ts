@@ -1,4 +1,4 @@
-// Команда cover в режиме ветки целиком, без моделей (--drafts): от сравнения с базой до общего итога.
+// The whole cover command in branch mode, without models (--drafts): from comparison with the base to the overall summary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,9 +12,9 @@ const cover = (...args: string[]) => spawnSync(path.join(root, 'node_modules/.bi
 const goodDraft = "import { it, expect } from 'vitest';\nimport { double } from './double';\n\nit('doubles a number', () => {\n  expect(double(3)).toBe(6);\n});\n";
 const wrongDraft = "import { it, expect } from 'vitest';\nimport { isEven } from './math';\n\nit('calls three even', () => {\n  expect(isEven(3)).toBe(true);\n});\n";
 
-test('ветка: очередь изменённых файлов, тест на каждый, сбой на одном не останавливает остальные', () => {
+test('branch: a queue of changed files, a test for each, a failure on one does not stop the rest', () => {
   const dir = gitProject();
-  // в ветке: новая функция в старом файле и два новых файла; готовых тестов — только на два из трёх
+  // in the branch: a new function in an old file and two new files; ready tests for only two of the three
   fs.appendFileSync(path.join(dir, 'src/math.ts'), '\nexport function isEven(n: number): boolean {\n  return n % 2 === 0;\n}\n');
   fs.writeFileSync(path.join(dir, 'src/double.ts'), 'export function double(n: number): number {\n  return n * 2;\n}\n');
   fs.writeFileSync(path.join(dir, 'src/ids.ts'), 'export function nextId(n: number): number {\n  return n + 1;\n}\n');
@@ -25,13 +25,13 @@ test('ветка: очередь изменённых файлов, тест н�
   const res = cover('--repo', dir, '--base', 'HEAD', '--drafts', drafts, '--out', out);
   const log = res.stdout;
 
-  assert.equal(footprint(dir), before, 'репозиторий не тронут');
-  assert.equal(res.status, 1, log + res.stderr); // не всё прошло
-  assert.match(log, /Нужны тесты \(3\):\n {2}src\/double\.ts — изменённых строк без тестов 3 из 3\n {2}src\/ids\.ts — изменённых строк без тестов 3 из 3\n {2}src\/math\.ts — изменённых строк без тестов 2 из 3\n/);
+  assert.equal(footprint(dir), before, 'the repository is untouched');
+  assert.equal(res.status, 1, log + res.stderr); // not everything passed
+  assert.match(log, /Need tests \(3\):\n {2}src\/double\.ts — changed lines without tests: 3 of 3\n {2}src\/ids\.ts — changed lines without tests: 3 of 3\n {2}src\/math\.ts — changed lines without tests: 2 of 3\n/);
   assert.match(log, /\[2\/3\] src\/ids\.ts[\s\S]*no draft for this file: expected .*src\/ids\.test\.ts[\s\S]*\[3\/3\] src\/math\.ts/);
-  assert.match(log, /Файлов 3: прошли проверки 1, не прошли 1, не начато 1\./);
+  assert.match(log, /Total files 3: passed the checks 1, did not pass 1, not started 1\./);
 
-  // прошедший тест — под tests/ по пути в репозитории; не прошедший туда не попадает
+  // a passing test goes under tests/ at its repository path; a failing one does not get there
   const read = (name: string): string => fs.readFileSync(path.join(out, name), 'utf8');
   assert.equal(read('tests/src/double.test.ts'), goodDraft);
   assert.equal(read('not-accepted/src/math.extra.test.ts'), wrongDraft);
@@ -48,36 +48,36 @@ test('ветка: очередь изменённых файлов, тест н�
   assert.match(details, /- Mutation testing of the changed lines: score 100%/);
 });
 
-test('ветка, пробный режим: план без запуска моделей и без готовых тестов', () => {
+test('branch, dry run: a plan without running models and without ready tests', () => {
   const dir = gitProject();
   fs.writeFileSync(path.join(dir, 'src/double.ts'), 'export function double(n: number): number {\n  return n * 2;\n}\n');
-  // компонент в проекте, где нет react-dom: рендерить нечем, в очередь не идёт
+  // a component in a project without react-dom: nothing to render it with, so it is not queued
   fs.writeFileSync(path.join(dir, 'src/Badge.tsx'), 'export const Badge = ({ text }: { text: string }) => <span>{text}</span>;\n');
   const out = fixtureDir({});
 
   const res = cover('--repo', dir, '--base', 'HEAD', '--dry-run', '--out', out);
 
   assert.equal(res.status, 0, res.stdout + res.stderr);
-  assert.match(res.stdout, /Нужны тесты \(1\):\n {2}src\/double\.ts/);
+  assert.match(res.stdout, /Need tests \(1\):\n {2}src\/double\.ts/);
   assert.match(res.stdout, /src\/Badge\.tsx — React component: `react-dom` is not installed, so a test has nothing to render it with/);
-  assert.match(res.stdout, /Пробный режим: к работе готово файлов 1 из 1, не начато 0\. Модели не вызывались\./);
+  assert.match(res.stdout, /Dry run: files ready for work 1 of 1, not started 0\. No models were called\./);
   const request = fs.readFileSync(path.join(out, 'files/01-src-double/writer-request.md'), 'utf8');
   assert.match(request, /`src\/double\.ts` is new in this branch, so the scope is the whole file\./);
   assert.equal(fs.existsSync(path.join(out, 'tests')), false);
   assert.match(fs.readFileSync(path.join(out, 'summary.md'), 'utf8'), /\| `src\/double\.ts` \| planned \| 0 of 3 \|/);
 });
 
-test('ветка: понятный отказ вместо трассировки, когда базовой ветки нет или файл не менялся', () => {
+test('branch: a clear refusal instead of a stack trace when the base branch is missing or the file has not changed', () => {
   const dir = gitProject();
   const missing = cover('--repo', dir, '--base', 'no-such-branch', '--dry-run');
   assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /^Не найдена общая точка с "no-such-branch"/);
+  assert.match(missing.stderr, /^No common ancestor with "no-such-branch"/);
 
   const limit = cover('--repo', dir, '--base', 'HEAD', '--max-files', 'all', '--dry-run');
   assert.equal(limit.status, 2);
-  assert.match(limit.stderr, /--max-files: нужно целое число больше нуля, получено "all"/);
+  assert.match(limit.stderr, /--max-files: expected an integer greater than zero, got "all"/);
 
   const unchanged = cover('--repo', dir, '--base', 'HEAD', '--target', 'src/math.ts', '--dry-run');
   assert.equal(unchanged.status, 2, unchanged.stdout + unchanged.stderr);
-  assert.match(unchanged.stderr, /Файл src\/math\.ts не менялся относительно HEAD\./);
+  assert.match(unchanged.stderr, /File src\/math\.ts has not changed relative to HEAD\./);
 });

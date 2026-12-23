@@ -5,7 +5,7 @@ import path from 'node:path';
 import { changedLines, mergeRanges, parseDiff } from '../src/git.ts';
 import { git, gitProject } from './helpers.ts';
 
-test('parseDiff: добавленные и изменённые строки новой версии, удаления не в счёт', () => {
+test('parseDiff: added and changed lines of the new version, deletions do not count', () => {
   const diff = [
     'diff --git a/src/a.ts b/src/a.ts', 'index 1..2 100644', '--- a/src/a.ts', '+++ b/src/a.ts',
     '@@ -3 +3,2 @@ function x()', '+added', '+++ looks like a header but is code',
@@ -18,11 +18,11 @@ test('parseDiff: добавленные и изменённые строки н�
   assert.deepEqual([...parseDiff(diff)], [['src/a.ts', [[3, 4], [19, 19]]], ['with space.ts', [[1, 4]]]]);
 });
 
-test('mergeRanges склеивает пересекающиеся и соседние', () => {
+test('mergeRanges merges overlapping and adjacent ranges', () => {
   assert.deepEqual(mergeRanges([[10, 12], [1, 2], [3, 3], [11, 20], [30, 30]]), [[1, 3], [10, 20], [30, 30]]);
 });
 
-test('changedLines: как в пул-реквесте — коммиты ветки, незакоммиченное и новые файлы; чужие коммиты в base не в счёт', () => {
+test('changedLines: as in a pull request: branch commits, uncommitted changes and new files; unrelated commits in base do not count', () => {
   const dir = gitProject();
   const edit = (file: string, change: (s: string) => string): void => {
     fs.writeFileSync(path.join(dir, file), change(fs.readFileSync(path.join(dir, file), 'utf8')));
@@ -40,7 +40,7 @@ test('changedLines: как в пул-реквесте — коммиты вет�
 
   const { files } = changedLines(dir, 'main');
   assert.deepEqual(files.get('src/math.ts'), [[1, 1], [26, 26]]);
-  assert.deepEqual(files.get('src/new.ts'), [[1, 2]]); // в файле две строки
+  assert.deepEqual(files.get('src/new.ts'), [[1, 2]]); // the file has two lines
   assert.equal(files.has('package.json'), false);
-  assert.throws(() => changedLines(dir, 'no-such-branch'), /Не найдена общая точка/);
+  assert.throws(() => changedLines(dir, 'no-such-branch'), /No common ancestor with "no-such-branch"/);
 });

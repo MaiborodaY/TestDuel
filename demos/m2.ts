@@ -1,11 +1,11 @@
-// TestDuel — M2 демо: ворота к run_result (без LLM). Запуск: npm run m2
+// TestDuel — M2 demo: gates applied to run_result (no LLM). Run: npm run m2
 import path from 'node:path';
 import url from 'node:url';
 import { runSandbox } from '../src/sandbox.ts';
 import { evaluateGates, DEFAULT_GATES } from '../src/gates.ts';
 import type { TestFile, GatesConfig } from '../src/types.ts';
 
-const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // project root
 const projectDir = path.join(__dirname, 'sample-project');
 
 const mockTest: TestFile = {
@@ -20,7 +20,7 @@ describe('sum (mocked writer)', () => {
 `,
 };
 
-console.log('TestDuel M2 — прогон sandbox + ворота...\n');
+console.log('TestDuel M2 — sandbox run + gates...\n');
 const runResult = runSandbox({ projectDir, targetFile: 'src/math.ts', testFile: mockTest });
 console.log(`mutation score = ${runResult.mutation?.score}%, tests_pass = ${runResult.tests_pass}\n`);
 
@@ -32,5 +32,5 @@ const block = evaluateGates({ runResult, testContent: mockTest.content, config: 
 console.log('[warning  mode] passed =', warn.passed, '| blocking_failures =', warn.blocking_failures, '| warnings =', warn.warnings);
 console.log('[blocking mode] passed =', block.passed, '| blocking_failures =', block.blocking_failures);
 
-console.log('\nДетали проверок:');
+console.log('\nCheck details:');
 for (const c of warn.checks) console.log(`  ${c.passed ? 'PASS' : 'FAIL'}  ${c.name.padEnd(22)} :: ${c.detail}`);

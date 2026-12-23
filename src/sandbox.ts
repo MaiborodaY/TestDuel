@@ -1,11 +1,11 @@
-// TestDuel — sandbox (без LLM). Копирует проект во temp, подкладывает кандидат-тест,
-// гоняет vitest+coverage (×N для flaky) и Stryker, парсит в run_result.
+// TestDuel — sandbox (no LLM). Copies the project to temp, drops in the candidate test,
+// runs vitest+coverage (×N for flaky) and Stryker, parses into run_result.
 //
-// Тест написан моделью, т.е. это недоверенный код. Поэтому по умолчанию он исполняется в Docker:
-// без сети, без переменных окружения оркестратора, из файлов видит только temp-копию проекта
-// и node_modules (read-only). Env:
-//   TESTDUEL_ISOLATION=docker|process  (process — без изоляции, только для доверенных тестов)
-//   TESTDUEL_DOCKER_IMAGE              (нужны Node и `ps`: без ps падает Stryker, поэтому не -slim)
+// The test is written by a model, i.e. it is untrusted code. So by default it runs in Docker:
+// no network, no orchestrator environment variables, sees only the temp copy of the project
+// and node_modules (read-only). Env:
+//   TESTDUEL_ISOLATION=docker|process  (process — no isolation, only for trusted tests)
+//   TESTDUEL_DOCKER_IMAGE              (needs Node and `ps`: Stryker fails without ps, hence not -slim)
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,18 +23,18 @@ const EXCLUDE = new Set(['node_modules', 'coverage', 'reports', '.stryker-tmp', 
 const ENV_FILE_OK = new Set(['.env.example', '.env.test']);
 const DEFAULT_IMAGE = 'node:22-bookworm';
 const CONTAINER_DEPS = '/deps/node_modules';
-// Вложено в /deps: модуль из кэша, не найдя пакет у себя, поднимается к /deps/node_modules проекта.
-// Так vitest остаётся в одном экземпляре — проектном.
+// Nested in /deps: a module from the cache that misses a package walks up to the project's /deps/node_modules.
+// This keeps a single instance of vitest — the project's.
 const CONTAINER_TOOLS = '/deps/tools/node_modules';
 const MAX_BUFFER = 64 * 1024 * 1024;
-const OUT = '.testduel'; // служебные файлы прогона внутри рабочей копии
+const OUT = '.testduel'; // internal run files inside the working copy
 
 type Isolation = 'docker' | 'process';
 
 function isolationMode(): Isolation {
   const mode = process.env.TESTDUEL_ISOLATION || 'docker';
   if (mode !== 'docker' && mode !== 'process') {
-    throw new Error(`TESTDUEL_ISOLATION=${mode}: допустимо docker или process.`);
+    throw new Error(`TESTDUEL_ISOLATION=${mode}: allowed values are docker or process.`);
   }
   return mode;
 }
@@ -43,12 +43,12 @@ const dockerImage = (): string => process.env.TESTDUEL_DOCKER_IMAGE || DEFAULT_I
 
 let readyFor: string | null = null;
 
-// Проверяет, что изоляция доступна. Вызывать до первого запроса к модели: иначе поломка Docker
-// обнаружится уже после потраченных денег. Молча откатываться на process нельзя.
+// Checks that isolation is available. Call before the first model request: otherwise broken Docker
+// shows up only after money is spent. Silently falling back to process is not allowed.
 export function assertSandboxReady(): void {
   if (isolationMode() === 'process') {
     if (readyFor !== 'process') {
-      console.warn('[!] TESTDUEL_ISOLATION=process: тесты исполняются без изоляции и могут читать ваши файлы.');
+      console.warn('[!] TESTDUEL_ISOLATION=process: tests run without isolation and can read your files.');
     }
     readyFor = 'process';
     return;
@@ -59,14 +59,14 @@ export function assertSandboxReady(): void {
   const info = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' });
   if (info.error || info.status !== 0) {
     throw new Error(
-      `Docker недоступен (${(info.error?.message ?? info.stderr).trim()}). Он изолирует сгенерированные тесты. `
-      + 'Запустите Docker или, только для доверенных тестов, задайте TESTDUEL_ISOLATION=process.',
+      `Docker is unavailable (${(info.error?.message ?? info.stderr).trim()}). It isolates the generated tests. `
+      + 'Start Docker or, only for trusted tests, set TESTDUEL_ISOLATION=process.',
     );
   }
   if (spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' }).status !== 0) {
-    console.log(`Скачиваю образ ${image} (один раз)...`);
+    console.log(`Pulling image ${image} (one time)...`);
     if (spawnSync('docker', ['pull', image], { stdio: 'inherit' }).status !== 0) {
-      throw new Error(`Не удалось скачать образ ${image}.`);
+      throw new Error(`Failed to pull image ${image}.`);
     }
   }
   readyFor = image;
@@ -80,19 +80,19 @@ export function realNodeModules(projectDir: string): string {
   try {
     return fs.realpathSync(path.join(projectDir, 'node_modules'));
   } catch {
-    throw new Error(`Нет node_modules в ${projectDir}: сначала установите там зависимости.`);
+    throw new Error(`No node_modules in ${projectDir}: install dependencies there first.`);
   }
 }
 
-// Инструменты анализа из кэша TestDuel (см. tools.ts) — для проектов, где нет своих coverage/Stryker.
+// Analysis tools from the TestDuel cache (see tools.ts) — for projects without their own coverage/Stryker.
 export interface Tools {
-  dir: string;      // node_modules с инструментами (хост)
-  links: string[];  // пакеты, которые vitest ищет от корня проекта (напр. @vitest/coverage-v8)
+  dir: string;      // node_modules with the tools (host)
+  links: string[];  // packages vitest looks up from the project root (e.g. @vitest/coverage-v8)
 }
 
 export interface Workspace {
-  dir: string;      // temp-копия проекта (хост)
-  depsDir: string;  // node_modules проекта (хост, realpath)
+  dir: string;      // temp copy of the project (host)
+  depsDir: string;  // project node_modules (host, realpath)
   tools: Tools | null;
   dispose: () => void;
 }
@@ -102,7 +102,7 @@ const skipByName = (name: string): boolean => name === 'node_modules' || name ==
 function copyProject(projectDir: string, destDir: string): void {
   const gitFiles = listGitFiles(projectDir);
   if (!gitFiles) {
-    // не git: копируем всё, кроме артефактов прогонов
+    // not git: copy everything except run artifacts
     fs.cpSync(projectDir, destDir, { recursive: true, filter: (src: string) => !EXCLUDE.has(path.basename(src)) && !isSecretEnvFile(path.basename(src)) });
     return;
   }
@@ -110,7 +110,7 @@ function copyProject(projectDir: string, destDir: string): void {
     if (rel.split('/').some(skipByName)) continue;
     const src = path.join(projectDir, rel);
     const stat = fs.lstatSync(src, { throwIfNoEntry: false });
-    if (!stat) continue; // удалён в рабочем дереве
+    if (!stat) continue; // deleted in the working tree
     const dest = path.join(destDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(src), dest);
@@ -119,8 +119,8 @@ function copyProject(projectDir: string, destDir: string): void {
   }
 }
 
-// node_modules рабочей копии: сам каталог свой и записываемый (vite кладёт туда .vite-temp),
-// а пакеты — ссылки на read-only оригинал. Пакеты из tools.links добавляются поверх.
+// node_modules of the working copy: the directory itself is its own and writable (vite puts .vite-temp there),
+// and packages are links to the read-only original. Packages from tools.links are added on top.
 function linkDeps(destDir: string, depsDir: string, depsRoot: string, tools: Tools | null, toolsRoot: string): void {
   const nm = path.join(destDir, 'node_modules');
   fs.mkdirSync(nm);
@@ -131,7 +131,7 @@ function linkDeps(destDir: string, depsDir: string, depsRoot: string, tools: Too
   for (const pkg of tools?.links ?? []) {
     const scope = pkg.startsWith('@') ? pkg.split('/')[0] : null;
     if (scope) {
-      // scope уже есть как одна ссылка → разворачиваем в каталог со ссылками на каждый пакет
+      // the scope already exists as a single link → expand into a directory with a link per package
       const scopeDir = path.join(nm, scope);
       if (fs.lstatSync(scopeDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
         fs.unlinkSync(scopeDir);
@@ -151,7 +151,7 @@ export function createWorkspace(projectDir: string, tools: Tools | null = null):
   assertSandboxReady();
   const docker = isolationMode() === 'docker';
   if (tools && !docker) {
-    throw new Error('Инструменты анализа из кэша TestDuel работают только в Docker. Уберите TESTDUEL_ISOLATION=process или установите @vitest/coverage-v8 и Stryker в сам проект.');
+    throw new Error('Analysis tools from the TestDuel cache work only in Docker. Remove TESTDUEL_ISOLATION=process or install @vitest/coverage-v8 and Stryker in the project itself.');
   }
   const depsDir = realNodeModules(projectDir);
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'testduel-')));
@@ -168,7 +168,7 @@ export function createWorkspace(projectDir: string, tools: Tools | null = null):
   return { dir, depsDir, tools, dispose };
 }
 
-// Как рабочая копия видна инструменту изнутри: от этого пути отсчитываются файлы в его отчётах.
+// How the working copy looks to the tool from inside: files in its reports are relative to this path.
 export function workspaceRoot(ws: Workspace): string {
   return isolationMode() === 'docker' ? '/work' : ws.dir;
 }
@@ -177,7 +177,7 @@ export function sandboxLabel(): string {
   return isolationMode() === 'docker' ? `docker (${dockerImage()}), no network` : 'process (no isolation)';
 }
 
-// Окружение для process-режима: только то, что нужно node. Ключи API сюда не попадают.
+// Environment for process mode: only what node needs. API keys do not get here.
 function minimalEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { CI: '1' };
   for (const name of ['PATH', 'HOME', 'LANG', 'TMPDIR']) {
@@ -192,13 +192,13 @@ export interface CmdResult {
   timedOut: boolean;
 }
 
-// Запускает инструмент (vitest, stryker) в рабочей копии. Инструмент из кэша приоритетнее проектного.
+// Runs a tool (vitest, stryker) in the working copy. A tool from the cache takes priority over the project's.
 export function runTool(ws: Workspace, tool: string, args: string[], { timeoutMs }: { timeoutMs?: number } = {}): CmdResult {
   const docker = isolationMode() === 'docker';
   let bin: string;
   if (ws.tools && fs.existsSync(path.join(ws.tools.dir, '.bin', tool))) bin = `${CONTAINER_TOOLS}/.bin/${tool}`;
   else if (fs.existsSync(path.join(ws.depsDir, '.bin', tool))) bin = `node_modules/.bin/${tool}`;
-  else throw new Error(`В проекте нет ${tool} (node_modules/.bin/${tool}).`);
+  else throw new Error(`The project has no ${tool} (node_modules/.bin/${tool}).`);
 
   const name = `testduel-${process.pid}-${Date.now().toString(36)}`;
   const res = docker
@@ -219,13 +219,13 @@ export function runTool(ws: Workspace, tool: string, args: string[], { timeoutMs
 
   const output = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
   if ((res.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
-    if (docker) spawnSync('docker', ['kill', name], { stdio: 'ignore' }); // убит только клиент, контейнер ещё жив
+    if (docker) spawnSync('docker', ['kill', name], { stdio: 'ignore' }); // only the client is killed, the container is still alive
     return { status: null, output, timedOut: true };
   }
-  // Сбой запуска — не «красный тест»: иначе writer будет чинить то, чего не ломал.
+  // A launch failure is not a "red test": otherwise the writer would fix what it never broke.
   const failedToStart = docker && [125, 126, 127].includes(res.status ?? 0);
   if (res.error || failedToStart) {
-    throw new Error(`Не удалось запустить ${tool} в sandbox: ${res.error?.message ?? res.stderr.trim()}`);
+    throw new Error(`Failed to run ${tool} in the sandbox: ${res.error?.message ?? res.stderr.trim()}`);
   }
   return { status: res.status, output, timedOut: false };
 }
@@ -258,7 +258,7 @@ interface TestRun {
   failures: TestFailure[];
 }
 
-// Итог прогона берём из JSON-отчёта vitest, а не из кода выхода: он бывает ненулевым и по другим причинам.
+// The run outcome comes from the vitest JSON report, not the exit code: it can be non-zero for other reasons.
 function parseTestRun(tempDir: string, index: number, output: string): TestRun {
   const report = readJSON(path.join(tempDir, OUT, `vitest-${index}.json`));
   const clean = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '').trim();
@@ -274,9 +274,9 @@ function parseTestRun(tempDir: string, index: number, output: string): TestRun {
   return { passed: total > 0 && failures.length === 0, total, failed: report.numFailedTests ?? 0, failures };
 }
 
-// Статус мутанта из отчёта Stryker. Если тесты не выполняют ни одного мутанта из области, Stryker остаётся
-// без данных о покрытии и прогоняет на каждом все тесты: мутант выходит Survived, хотя его код не выполнялся.
-// Настоящий выживший всегда либо static, либо с непустым coveredBy.
+// Mutant status from the Stryker report. If the tests execute no mutant in the scope, Stryker is left
+// without coverage data and runs all tests on each: the mutant comes out Survived though its code never ran.
+// A real survivor is always either static or has a non-empty coveredBy.
 export function mutantStatus(m: { status: string; static?: boolean; coveredBy?: string[] }): string {
   return m.status === 'Survived' && !m.static && !m.coveredBy?.length ? 'NoCoverage' : m.status;
 }
@@ -284,7 +284,7 @@ export function mutantStatus(m: { status: string; static?: boolean; coveredBy?: 
 function parseMutation(tempDir: string, scope: LineRange[] | null): MutationResult | null {
   const report = readJSON(path.join(tempDir, 'reports', 'mutation', 'mutation.json'));
   if (!report || !report.files) return null;
-  // (отчёт Stryker всегда в reports/mutation: путь из CLI не настраивается)
+  // (the Stryker report is always in reports/mutation: the path is not configurable from the CLI)
   let killed = 0;
   let timeout = 0;
   let survived = 0;
@@ -293,7 +293,7 @@ function parseMutation(tempDir: string, scope: LineRange[] | null): MutationResu
   for (const [file, data] of Object.entries(report.files as Record<string, any>)) {
     for (const m of data.mutants || []) {
       const line: number = m.location?.start?.line;
-      if (scope && !overlaps([line, line], scope)) continue; // диапазон Stryker может захватить соседний код
+      if (scope && !overlaps([line, line], scope)) continue; // Stryker's range may catch neighboring code
       const loc = `${file}:${m.location?.start?.line}:${m.location?.start?.column}`;
       switch (mutantStatus(m)) {
         case 'Killed': killed++; break;
@@ -319,11 +319,11 @@ export interface RunSandboxOptions {
   flakyRuns?: number;
   withMutation?: boolean;
   keepTemp?: boolean;
-  // Существующие тесты target: гоняются вместе с новым. Не задано — весь набор проекта.
+  // Existing tests of target: run together with the new one. Not set — the whole project suite.
   relatedTests?: string[];
-  // Форматтер, линтер и типы самого проекта для нового теста (до прогона: форматтер может изменить файл).
+  // The project's own formatter, linter and types for the new test (before the run: the formatter may change the file).
   repoChecks?: boolean;
-  // Режим ветки: изменённые строки target. Мутации запускаются только по ним, и по ним же считается покрытие.
+  // Branch mode: changed lines of target. Mutations run only on them, and coverage is computed over them.
   focus?: LineRange[];
 }
 
@@ -340,7 +340,7 @@ export function runSandbox({
 }: RunSandboxOptions): RunResult {
   const scope = focus?.length ? focus : null;
   if (!isAllowedTestPath(testFile.path)) {
-    throw new Error(`Путь вне разрешённых для тестов: ${testFile.path}`);
+    throw new Error(`Path outside those allowed for tests: ${testFile.path}`);
   }
   const ws = createWorkspace(projectDir, ensureAnalysisTools(realNodeModules(projectDir)));
   const tempDir = ws.dir;
@@ -373,13 +373,13 @@ export function runSandbox({
     }
     const worst = runs.find((r) => !r.passed) ?? runs[0];
 
-    // Mutation (Stryker) — дорогой; гоняем только когда withMutation=true (candidate-final).
+    // Mutation (Stryker) is expensive; run only when withMutation=true (candidate-final).
     let mutation: MutationResult | null = null;
     let strykerExit: number | null = null;
     let strykerError: string | undefined;
     if (withMutation) {
-      // Все настройки — явно: у целевого проекта может не быть своего конфига Stryker,
-      // а --mutate задаёт именно target (не то, что записано в конфиге проекта).
+      // All settings are explicit: the target project may have no Stryker config of its own,
+      // and --mutate sets exactly target (not what the project config says).
       const stryker = runTool(ws, 'stryker', [
         'run', '--testRunner', 'vitest', '--reporters', 'json', '--coverageAnalysis', 'perTest',
         '--mutate', scope ? scope.map(([s, e]) => `${escapeGlob(targetFile)}:${s}-${e}`).join(',') : escapeGlob(targetFile),

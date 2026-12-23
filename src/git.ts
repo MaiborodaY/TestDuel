@@ -1,4 +1,4 @@
-// TestDuel — чтение состояния git целевого репозитория. Только читающие команды.
+// TestDuel — reads the git state of the target repository. Read-only commands only.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,18 +42,18 @@ export function toRanges(lines: number[]): LineRange[] {
 
 export const overlaps = (a: LineRange, ranges: LineRange[]): boolean => ranges.some(([s, e]) => a[0] <= e && a[1] >= s);
 
-// «12-20, 34» для отчётов и подсказок моделям.
+// "12-20, 34" for reports and model hints.
 export function formatRanges(list: LineRange[], max = 20): string {
   return list.slice(0, max).map(([s, e]) => (s === e ? `${s}` : `${s}-${e}`)).join(', ') + (list.length > max ? ', …' : '');
 }
 
-// Разбирает `git diff --unified=0`: файл → диапазоны добавленных и изменённых строк в новой версии.
+// Parses `git diff --unified=0`: file → ranges of added and changed lines in the new version.
 export function parseDiff(text: string): Map<string, LineRange[]> {
   const files = new Map<string, LineRange[]>();
   let current: LineRange[] | null = null;
   let previous = '';
   for (const line of text.split('\n')) {
-    // заголовок файла — только пара «--- » / «+++ »: добавленная строка кода тоже может начинаться с «+++ »
+    // a file header is only the "--- " / "+++ " pair: an added line of code may also start with "+++ "
     const header = line.startsWith('+++ ') && previous.startsWith('--- ');
     previous = line;
     if (header) {
@@ -73,7 +73,7 @@ export function parseDiff(text: string): Map<string, LineRange[]> {
     }
   }
   for (const [file, ranges] of files) {
-    if (ranges.length === 0) files.delete(file); // только удаления
+    if (ranges.length === 0) files.delete(file); // deletions only
   }
   return files;
 }
@@ -83,19 +83,19 @@ export interface Changes {
   files: Map<string, LineRange[]>;
 }
 
-// Что изменилось в рабочем дереве относительно точки ответвления от base (как в пул-реквесте),
-// включая незакоммиченное и новые файлы.
+// What changed in the working tree relative to the fork point from base (as in a pull request),
+// including uncommitted and new files.
 export function changedLines(dir: string, base: string): Changes {
   const mergeBase = git(dir, ['merge-base', base, 'HEAD'])?.trim();
-  if (!mergeBase) throw new Error(`Не найдена общая точка с "${base}": проверьте, что ветка есть локально (git fetch).`);
+  if (!mergeBase) throw new Error(`No common ancestor with "${base}": check that the branch exists locally (git fetch).`);
   const diff = git(dir, ['diff', '--no-color', '--no-ext-diff', '--unified=0', '--relative', '--src-prefix=a/', '--dst-prefix=b/', mergeBase, '--']);
-  if (diff === null) throw new Error('git diff завершился с ошибкой.');
+  if (diff === null) throw new Error('git diff failed.');
   const files = parseDiff(diff);
   for (const file of (git(dir, ['ls-files', '-o', '--exclude-standard', '-z']) ?? '').split('\0').filter(Boolean)) {
     try {
-      const lines = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\n$/, '').split('\n').length; // без пустой «строки» после последнего перевода
+      const lines = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\n$/, '').split('\n').length; // without the empty "line" after the last newline
       files.set(file, [[1, lines]]);
-    } catch { /* каталог или нечитаемый файл */ }
+    } catch { /* a directory or an unreadable file */ }
   }
   return { mergeBase: mergeBase.slice(0, 9), files };
 }

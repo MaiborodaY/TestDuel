@@ -1,4 +1,4 @@
-// Форма запроса и разбор ответа на локальном HTTP-сервере вместо Anthropic.
+// Request shape and response parsing against a local HTTP server instead of Anthropic.
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -35,7 +35,7 @@ beforeEach(() => { replies = []; requests = []; });
 
 const call = () => callReviewer({ phase: 'code_review', target: 'src/math.ts', targetSource: '', testCode: '', rules: '', model: 'stub' });
 
-test('запрос без forced tool use, вердикт читается после thinking-блока', async () => {
+test('request without forced tool use, the verdict is read after the thinking block', async () => {
   replies = [good];
   assert.deepEqual(await call(), verdict);
   assert.equal(requests[0].tool_choice, undefined);
@@ -44,13 +44,13 @@ test('запрос без forced tool use, вердикт читается по�
   assert.ok(requests[0].max_tokens >= 16000);
 });
 
-test('schema_enforcement_failed повторяется один раз', async () => {
+test('schema_enforcement_failed is retried once', async () => {
   replies = [reply('schema_enforcement_failed', []), good];
   assert.deepEqual(await call(), verdict);
   assert.equal(requests.length, 2);
 });
 
-test('обрезанный ответ и отказ — ошибка, а не вердикт', async () => {
+test('a truncated response and a refusal are errors, not a verdict', async () => {
   replies = [reply('max_tokens', [{ type: 'text', text: '{"verdict":"appr', citations: null }]), reply('refusal', [])];
   await assert.rejects(call(), /stop_reason=max_tokens/);
   await assert.rejects(call(), /stop_reason=refusal/);

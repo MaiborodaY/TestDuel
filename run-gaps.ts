@@ -1,7 +1,7 @@
-// TestDuel — отчёт о пробелах в тестах (без LLM, ключи не нужны).
-//   npm run gaps -- --repo ../your-repo                        весь репозиторий
-//   npm run gaps -- --repo ../your-repo --base origin/main  изменения ветки, как в пул-реквесте
-// Доп.: --mutate a.ts,b.ts | --mutation-top N | --no-mutation | --out <dir>
+// TestDuel — test gap report (no LLM, no API keys needed).
+//   npm run gaps -- --repo ../your-repo                        whole repository
+//   npm run gaps -- --repo ../your-repo --base origin/main  branch changes, as in a pull request
+// More: --mutate a.ts,b.ts | --mutation-top N | --no-mutation | --out <dir>
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
@@ -21,7 +21,7 @@ const { values } = parseArgs({
   },
 });
 if (!values.repo) {
-  console.error('Укажите репозиторий: npm run gaps -- --repo <путь> [--base <ветка>]');
+  console.error('Specify a repository: npm run gaps -- --repo <path> [--base <branch>]');
   process.exit(2);
 }
 
@@ -43,15 +43,15 @@ fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 
 fs.writeFileSync(path.join(outDir, 'report.md'), renderGapReport(report));
 
 const t = report.tests;
-console.log(`\nТесты: ${t.total} в ${t.files} файлах, упало ${t.failed}.`);
-console.log(`Покрытие строк: ${report.totals.lines_covered} из ${report.totals.lines_total}; файлов без единого теста: ${report.totals.files_never_loaded} из ${report.totals.files}.`);
+console.log(`\nTests: ${t.total} in ${t.files} file(s), failed: ${t.failed}.`);
+console.log(`Line coverage: ${report.totals.lines_covered} of ${report.totals.lines_total}; files without a single test: ${report.totals.files_never_loaded} of ${report.totals.files}.`);
 if (report.changed) {
   const gaps = report.changed.source.filter((f) => f.executable > f.covered);
-  console.log(`Изменённых файлов с невыполненными строками: ${gaps.length} из ${report.changed.source.length}.`);
+  console.log(`Changed files with lines not executed: ${gaps.length} of ${report.changed.source.length}.`);
 }
 if (report.mutation) {
   console.log(report.mutation.status === 'ok'
-    ? `Мутации: выжило ${report.mutation.survivors.length} (${report.mutation.duration_s} с).`
-    : `Мутации: без результата (${report.mutation.status}).`);
+    ? `Mutations: survivors: ${report.mutation.survivors.length} (${report.mutation.duration_s} s).`
+    : `Mutations: no result (${report.mutation.status}).`);
 }
-console.log(`\nОтчёт: ${path.join(outDir, 'report.md')}`);
+console.log(`\nReport: ${path.join(outDir, 'report.md')}`);

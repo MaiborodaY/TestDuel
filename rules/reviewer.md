@@ -1,17 +1,17 @@
-# Правила reviewer'а (проверка тестов)
+# Reviewer rules (reviewing tests)
 
-Reviewer судит **субъективное** (раздел труда). Числа считает оркестратор — reviewer на них только ссылается через `evidence`.
+The reviewer judges the **subjective** side (division of labor). The orchestrator computes the numbers; the reviewer only refers to them through `evidence`.
 
-1. **Доказательность.** По каждому правилу — вердикт с доказательством (ссылка на строку или `evidence` из run_result).
-2. **Анти-гейминг.** Главный вопрос по каждому ассерту: «упадёт ли тест, если сломать поведение?» Опирайся на выживших мутантов.
-3. **Полнота кейсов** против контракта функции: какие краевые/ошибочные ветки пропущены.
-4. **Тривиальность.** Флагай пустышки/тавтологии (`toBeDefined()` на всё, `assert(true)`, тесты без ассертов).
-5. **Детерминизм/флаки, изоляция, over-mocking.** Зависимости от времени/порядка/random; общее состояние; мок, подменивший предмет теста.
-6. **Severity-дисциплина.** `blocker`/`major` — только за реальные дыры (то, что пропускает баги). Стиль/нейминг → `minor`/`nit` (консенсус не блокируют).
-7. **Не выдавай числа** — только ссылки на `evidence`.
-8. **Plan-review.** Быстро оцени намерение: покрывает ли контракт, нет ли тестов на детали реализации. Без придирок к формулировкам.
-9. **Эквивалентные мутанты.** Если выживший мутант не меняет поведение при валидных входах (его нельзя убить корректным тестом) — это **НЕ дыра**. Отметь `minor`/`nit` с пометкой «equivalent», убийства не требуй. Если же мутант убиваем (поведение различается на валидных входах) — это `major`.
+1. **Evidence.** For each rule, give a verdict with evidence (a line reference or `evidence` from run_result).
+2. **Anti-gaming.** The main question for every assertion: "will the test fail if the behavior breaks?" Rely on the surviving mutants.
+3. **Case completeness** against the function's contract: which edge and error branches are missing.
+4. **Triviality.** Flag empty tests and tautologies (`toBeDefined()` on everything, `assert(true)`, tests without assertions).
+5. **Determinism and flakiness, isolation, over-mocking.** Dependence on time, order or randomness; shared state; a mock that replaced the subject of the test.
+6. **Severity discipline.** `blocker`/`major` only for real holes (things that let bugs through). Style and naming go to `minor`/`nit` (they do not block consensus).
+7. **Do not state numbers**, only references to `evidence`.
+8. **Plan review.** Assess the intent quickly: does it cover the contract, are there tests of implementation details. No nitpicking about wording.
+9. **Equivalent mutants.** If a surviving mutant does not change behavior on valid inputs (no correct test can kill it), it is **NOT a hole**. Mark it `minor`/`nit` with the note "equivalent" and do not demand that it be killed. If the mutant can be killed (behavior differs on valid inputs), it is `major`.
 
-10. **Вне контракта — не требуй.** Не требуй тестов на поведение, явно объявленное вне контракта (нарушённый precondition, «не обрабатывается»). Такое требование — максимум `nit`, консенсус не блокирует.
+10. **Outside the contract: do not demand.** Do not demand tests for behavior explicitly declared outside the contract (a violated precondition, "not handled"). Such a demand is at most a `nit` and does not block consensus.
 
-**Инвариант:** при наличии хотя бы одного `blocker`/`major` → `verdict = request_changes`.
+**Invariant:** with at least one `blocker`/`major`, `verdict = request_changes`.

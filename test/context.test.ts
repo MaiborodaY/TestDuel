@@ -20,7 +20,7 @@ const vitestTest = (spec: string, name: string): string => [
   '',
 ].join('\n');
 
-// Тесты в отдельном каталоге, импорты через алиасы; tsconfig с комментарием и висячими запятыми.
+// Tests in a separate directory, imports through aliases; tsconfig with a comment and trailing commas.
 const separate = (): string => fixtureDir({
   'tsconfig.json': '{\n  // paths\n  "compilerOptions": { "baseUrl": ".", "paths": { "@app/*": ["src/app/*"], "@/*": ["src/*"], }, },\n}\n',
   'src/app/helpers/price.ts': "import limits from '@app/configs/limits.json';\nimport { round } from './round';\nimport { formatUnits } from 'viem';\nimport './price.scss';\n\nexport const price = (n: number): number => round(n) + limits.MIN;\n",
@@ -33,7 +33,7 @@ const separate = (): string => fixtureDir({
   'src/tests/internal/unrelated.test.ts': vitestTest('@/models/unrelated', 'unrelated'),
 });
 
-test('тесты в отдельном каталоге: новый файл кладётся туда же, импорт через алиас проекта', () => {
+test('tests in a separate directory: the new file goes there too, the import uses the project alias', () => {
   const ctx = buildContext(separate(), 'src/app/helpers/fee.ts');
   assert.equal(ctx.testPath, 'src/tests/internal/fee.test.ts');
   assert.equal(ctx.importSpecifier, '@app/helpers/fee');
@@ -42,17 +42,17 @@ test('тесты в отдельном каталоге: новый файл к�
   assert.ok(ctx.facts.includes('Test files live in `src/tests/internal/`, apart from the code they test.'));
 });
 
-test('существующий тест файла не занимается: новый получает имя .extra, старый уходит в контекст', () => {
+test('the existing test of the file is not taken over: the new one gets the .extra name, the old one goes into the context', () => {
   const ctx = buildContext(separate(), 'src/app/helpers/price.ts');
   assert.equal(ctx.testPath, 'src/tests/internal/price.extra.test.ts');
   assert.deepEqual(ctx.existingTests.map((t) => t.file), ['src/tests/internal/price.test.ts']);
-  // локальные модули и JSON, которые импортирует target; пакеты и стили не нужны
+  // local modules and JSON imported by the target; packages and styles are not needed
   assert.deepEqual(ctx.related.map((r) => r.file), ['src/app/configs/limits.json', 'src/app/helpers/round.ts']);
-  // образец стиля — чужой тест на соседний модуль, а не тест самого target
+  // the style sample is another test for a neighboring module, not the target's own test
   assert.equal(ctx.styleSample?.file, 'src/tests/internal/round.test.ts');
 });
 
-test('тесты рядом с кодом, без алиасов и без импорта vitest', () => {
+test('tests next to the code, without aliases and without a vitest import', () => {
   const dir = fixtureDir({
     'src/lib/a.ts': 'export const a = 1;\n',
     'src/lib/a.test.ts': "import { a } from './a';\n\nit('a', () => {\n  expect(a).toBe(1);\n});\n",
@@ -69,12 +69,12 @@ test('тесты рядом с кодом, без алиасов и без им�
   assert.equal(a.importSpecifier, './a');
 });
 
-test('если заняты оба имени, существующий тест не перезаписывается', () => {
+test('if both names are taken, the existing test is not overwritten', () => {
   const dir = fixtureDir({ 'a.ts': '', 'a.test.ts': "import './a';\n", 'a.extra.test.ts': "import './a';\n" });
-  assert.throws(() => buildContext(dir, 'a.ts'), /некуда положить/);
+  assert.throws(() => buildContext(dir, 'a.ts'), /Cannot add a test file for a\.ts: a\.test\.ts and a\.extra\.test\.ts both exist already/);
 });
 
-test('пробелы из отчёта попадают в текст для модели', () => {
+test('gaps from the report get into the text for the model', () => {
   const report = {
     files: [{ file: 'src/app/helpers/price.ts', kind: 'logic', lines_total: 6, lines_covered: 4, uncovered: [[3, 4], [6, 6]], untested_functions: ['price'] }],
     mutation: { survivors: [
@@ -87,7 +87,7 @@ test('пробелы из отчёта попадают в текст для м�
   assert.match(text, /Lines no test executes: 3-4, 6\./);
   assert.match(text, /Functions no test calls: `price`\./);
   assert.match(text, /Survived mutant at line 6: ArithmeticOperator, replaced with `round\(n\) - limits\.MIN`/);
-  assert.doesNotMatch(text, /BlockStatement/); // мутант другого файла
+  assert.doesNotMatch(text, /BlockStatement/); // a mutant of another file
   assert.match(text, /Write the new test file at `src\/tests\/internal\/price\.extra\.test\.ts`/);
   assert.match(text, /Import the module under test from `@app\/helpers\/price`/);
   assert.equal(gapFor(report, 'src/app/helpers/fee.ts'), null);

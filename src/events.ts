@@ -1,4 +1,4 @@
-// TestDuel — печать хода цикла writer ↔ reviewer в консоль.
+// TestDuel — prints the progress of the writer ↔ reviewer cycle to the console.
 import type { OrchestratorEvent } from './orchestrator.ts';
 import { describeProblems } from './repo-checks.ts';
 import type { RepoChecks } from './repo-checks.ts';
@@ -8,40 +8,40 @@ import type { TestFailure } from './types.ts';
 export function printEvent(e: OrchestratorEvent): void {
   switch (e.type) {
     case 'plan':
-      console.log('PLAN:', (e.test_intent as { behavior?: string } | null)?.behavior ?? '(нет)');
+      console.log('PLAN:', (e.test_intent as { behavior?: string } | null)?.behavior ?? '(none)');
       break;
     case 'plan_review':
-      console.log(`  plan_review -> ${e.verdict} (${e.findings} замечаний)`);
+      console.log(`  plan_review -> ${e.verdict} (${e.findings} findings)`);
       break;
     case 'run':
       console.log(`\n[round ${e.round}] (fast) tests_pass=${e.tests_pass} gate_passed=${e.gate_passed} blocking=${JSON.stringify(e.blocking_failures)}`);
-      for (const f of ((e.failures as TestFailure[] | undefined) ?? []).slice(0, 5)) console.log(`  упал: ${f.test}: ${f.message.split('\n')[0]}`);
-      if (e.changed) console.log(`  изменённые строки: тесты выполняют ${(e.changed as RangeCoverage).covered} из ${(e.changed as RangeCoverage).executable}`);
+      for (const f of ((e.failures as TestFailure[] | undefined) ?? []).slice(0, 5)) console.log(`  failed: ${f.test}: ${f.message.split('\n')[0]}`);
+      if (e.changed) console.log(`  changed lines: tests execute ${(e.changed as RangeCoverage).covered} of ${(e.changed as RangeCoverage).executable}`);
       if (e.repo_checks) for (const kind of ['types', 'lint'] as const) for (const p of describeProblems(e.repo_checks as RepoChecks, kind).slice(0, 5)) console.log(`  ${p}`);
       break;
     case 'candidate_final':
-      console.log(`  candidate-final: mutation=${e.mutants === 0 ? 'мутантов нет' : e.mutants === null ? 'не измерено' : `${e.mutation_score}%`} выжило=${e.survivors} gate_passed=${e.gate_passed} blocking=${JSON.stringify(e.blocking_failures)}`);
+      console.log(`  candidate-final: mutation=${e.mutants === 0 ? 'no mutants' : e.mutants === null ? 'not measured' : `${e.mutation_score}%`} survivors=${e.survivors} gate_passed=${e.gate_passed} blocking=${JSON.stringify(e.blocking_failures)}`);
       break;
     case 'review':
-      console.log(`  review${e.stage === 'candidate_final' ? ' (мутанты)' : ''} -> ${e.verdict}; findings=${JSON.stringify((e.findings as { id: string; severity: string; rule: string }[]).map((f) => `${f.id}:${f.severity}:${f.rule}`))}`);
+      console.log(`  review${e.stage === 'candidate_final' ? ' (mutants)' : ''} -> ${e.verdict}; findings=${JSON.stringify((e.findings as { id: string; severity: string; rule: string }[]).map((f) => `${f.id}:${f.severity}:${f.rule}`))}`);
       break;
     case 'writer_reply':
       console.log(`  writer -> ${JSON.stringify(e.replies)}`);
       break;
     case 'suspected_defect':
-      console.log(`  [!] подозрение на дефект кода: ${e.title} (тест "${e.test_name}", ${e.confirmed_by_run ? 'падение подтверждено прогоном' : 'прогоном не подтверждено'})`);
+      console.log(`  [!] suspected code defect: ${e.title} (test "${e.test_name}", ${e.confirmed_by_run ? 'failure confirmed by a run' : 'not confirmed by a run'})`);
       break;
     case 'rejected_paths':
-      console.log(`\n[round ${e.round}] отклонены пути вне тестов: ${JSON.stringify(e.paths)}`);
+      console.log(`\n[round ${e.round}] rejected non-test paths: ${JSON.stringify(e.paths)}`);
       break;
     case 'consensus':
-      console.log(`\n=== КОНСЕНСУС на раунде ${e.round} ===`);
+      console.log(`\n=== CONSENSUS at round ${e.round} ===`);
       break;
     case 'final_measure':
-      console.log(`  мутации последнего зелёного варианта: ${e.mutants === null ? 'измерить не удалось' : e.mutants === 0 ? 'мутантов нет' : `${e.mutation_score}%, выжило ${e.survivors}`}${e.kept ? '' : ' — в итог идёт прежний измеренный вариант, он не хуже'}`);
+      console.log(`  mutations of the last green variant: ${e.mutants === null ? 'could not be measured' : e.mutants === 0 ? 'no mutants' : `${e.mutation_score}%, survivors: ${e.survivors}`}${e.kept ? '' : ' — the result is the earlier measured variant, it is no worse'}`);
       break;
     case 'escalate':
-      console.log(`\n=== ЭСКАЛАЦИЯ (${e.reason}); открытые: ${JSON.stringify(e.open_findings)} ===`);
+      console.log(`\n=== ESCALATION (${e.reason}); open: ${JSON.stringify(e.open_findings)} ===`);
       break;
     default:
       break;

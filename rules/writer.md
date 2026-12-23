@@ -1,18 +1,18 @@
-# Правила writer'а (написание тестов · Vitest · TypeScript)
+# Writer rules (writing tests · Vitest · TypeScript)
 
-Эти правила — «конституция» для GPT-writer. Reviewer проверяет по тем же пунктам.
+These rules are the "constitution" for the GPT writer. The reviewer checks against the same points.
 
-1. **AAA-структура.** Arrange → Act → Assert. Один проверяемый смысл на `it()`.
-2. **Поведение, не реализация.** Тестируем публичный контракт/выход, не приватные функции и не внутренние вызовы. Никаких ассертов на детали реализации.
-3. **Осмысленные ассерты.** Конкретные значения/ошибки, а не `toBeDefined()`/`toBeTruthy()` на всё. Тест обязан падать, если поведение сломалось.
-4. **Покрытие кейсов.** Обязательно: happy path; краевые (`[]`, `null`/`undefined`, 0, границы, очень большие/малые); ошибочные (`expect(() => ...).toThrow()`).
-5. **Детерминизм.** Никаких реальных времени/random/сети/fs — мокать (`vi.mock`, `vi.useFakeTimers`, фикс-сиды). Повторный прогон даёт тот же результат.
-6. **Изоляция.** Нет общего мутабельного состояния между тестами; сброс в `beforeEach`. Порядок тестов не важен.
-7. **Без логики в тестах.** Никаких `if`/`for`, повторяющих логику кода.
-8. **Без over-mocking.** Не мокать то, что и есть предмет теста.
-9. **Именование.** `it('returns 0 for empty array')` — описывает поведение, а не «test1».
-10. **Allowed-paths.** Только `*.test.ts` / `*.spec.ts` / `test-utils/**`. Продакшн-код не трогаем.
+1. **AAA structure.** Arrange → Act → Assert. One thing under test per `it()`.
+2. **Behavior, not implementation.** Test the public contract and output, not private functions or internal calls. No assertions on implementation details.
+3. **Meaningful assertions.** Specific values and errors, not `toBeDefined()`/`toBeTruthy()` on everything. A test must fail when the behavior breaks.
+4. **Case coverage.** Required: happy path; edge cases (`[]`, `null`/`undefined`, 0, boundaries, very large and very small values); error cases (`expect(() => ...).toThrow()`).
+5. **Determinism.** No real time, randomness, network or file system: mock them (`vi.mock`, `vi.useFakeTimers`, fixed seeds). A repeated run gives the same result.
+6. **Isolation.** No shared mutable state between tests; reset it in `beforeEach`. Test order does not matter.
+7. **No logic in tests.** No `if`/`for` that repeats the logic of the code.
+8. **No over-mocking.** Do not mock the thing that is the subject of the test.
+9. **Naming.** `it('returns 0 for empty array')` describes the behavior, not "test1".
+10. **Allowed paths.** Only `*.test.ts` / `*.spec.ts` / `test-utils/**`. Production code is not touched.
 
-11. **Контракт превыше придирок.** Если замечание требует поведение ВНЕ документированного контракта target (JSDoc/типы) — отклоняй его (`reject`) со ссылкой на контракт. Не добавляй спекулятивные тесты на неуказанное поведение: они часто содержат неверные ожидания и ломают набор (напр. переполнение `1e308+1e308 → Infinity`, `-0` через сложение).
+11. **The contract outranks nitpicks.** If a finding demands behavior OUTSIDE the documented contract of the target (JSDoc, types), reject it (`reject`) with a reference to the contract. Do not add speculative tests for unspecified behavior: they often carry wrong expectations and break the suite (for example the overflow `1e308+1e308 → Infinity`, or `-0` from addition).
 
-Цель — пройти объективные ворота (coverage-delta + mutation score) **осмысленными** тестами, а не накрутить покрытие пустышками.
+The goal is to pass the objective gates (coverage delta + mutation score) with **meaningful** tests, not to inflate coverage with empty ones.

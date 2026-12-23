@@ -1,5 +1,5 @@
-// TestDuel — инструменты анализа для проектов, где их нет. Ставятся в кэш TestDuel, а не в чужой
-// репозиторий, и подключаются только внутри sandbox. Сеть нужна один раз на набор версий.
+// TestDuel — analysis tools for projects that lack them. Installed into the TestDuel cache, not into someone's
+// repository, and attached only inside the sandbox. Network is needed once per set of versions.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,15 +21,15 @@ function cacheRoot(): string {
     || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'testduel');
 }
 
-// null — у проекта всё своё. Иначе — кэш с недостающим: coverage той же версии, что vitest, и Stryker.
+// null — the project has everything. Else a cache with the missing: coverage matching vitest's version, and Stryker.
 export function ensureAnalysisTools(depsDir: string): Tools | null {
   const vitest = packageVersion(depsDir, 'vitest');
-  if (!vitest) throw new Error('Пока поддерживается только Vitest: в node_modules проекта нет пакета vitest.');
+  if (!vitest) throw new Error('Only Vitest is supported so far: there is no vitest package in the project node_modules.');
 
   const specs: string[] = [];
   const links: string[] = [];
   if (!packageVersion(depsDir, '@vitest/coverage-v8')) {
-    specs.push(`@vitest/coverage-v8@${vitest}`); // версии vitest и coverage обязаны совпадать
+    specs.push(`@vitest/coverage-v8@${vitest}`); // vitest and coverage versions must match
     links.push('@vitest/coverage-v8');
   }
   if (!packageVersion(depsDir, '@stryker-mutator/core') || !packageVersion(depsDir, '@stryker-mutator/vitest-runner')) {
@@ -44,21 +44,21 @@ export function ensureAnalysisTools(depsDir: string): Tools | null {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(tmp, { recursive: true });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ private: true }));
-    console.log(`Ставлю инструменты анализа в кэш (один раз): ${specs.join(', ')}`);
-    // --legacy-peer-deps: не тянуть второй экземпляр vitest (он peer) — должен использоваться проектный.
+    console.log(`Installing analysis tools into the cache (one time): ${specs.join(', ')}`);
+    // --legacy-peer-deps: do not pull a second vitest instance (it is a peer) — the project's must be used.
     const res = spawnSync('npm', ['install', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', ...specs], { cwd: tmp, encoding: 'utf8' });
     if (res.error || res.status !== 0) {
       fs.rmSync(tmp, { recursive: true, force: true });
-      throw new Error(`Не удалось установить инструменты анализа: ${(res.error?.message ?? res.stderr).trim().slice(-1500)}`);
+      throw new Error(`Failed to install analysis tools: ${(res.error?.message ?? res.stderr).trim().slice(-1500)}`);
     }
     fs.writeFileSync(path.join(tmp, '.ready'), specs.join('\n'));
-    // Тот же набор мог одновременно поставить другой запуск: готовый кэш не трогаем, им уже могут пользоваться.
+    // Another run could install the same set meanwhile: leave a ready cache alone, it may already be in use.
     const ready = (): boolean => fs.existsSync(path.join(dir, '.ready'));
     if (ready()) {
       fs.rmSync(tmp, { recursive: true, force: true });
     } else {
       try {
-        fs.rmSync(dir, { recursive: true, force: true }); // недоставленный остаток
+        fs.rmSync(dir, { recursive: true, force: true }); // half-installed leftover
         fs.renameSync(tmp, dir);
       } catch (err) {
         fs.rmSync(tmp, { recursive: true, force: true });

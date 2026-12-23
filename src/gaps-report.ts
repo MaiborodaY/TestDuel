@@ -1,5 +1,5 @@
-// TestDuel — markdown-отчёт о пробелах. Текст отчёта на английском: он предназначен для
-// пул-реквестов целевого проекта (правила тестирования требуют английский в диагностике).
+// TestDuel — markdown report on gaps. The report text is in English: it is meant for
+// pull requests of the target project (the testing rules require English in diagnostics).
 import type { ChangedFileGap, FileGap, GapReport } from './gaps.ts';
 import type { LineRange } from './git.ts';
 

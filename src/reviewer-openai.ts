@@ -1,7 +1,7 @@
-// TestDuel — reviewer на OpenAI (ТОЛЬКО для теста без ключа Anthropic).
+// TestDuel — reviewer on OpenAI (ONLY for trying things out without an Anthropic key).
 //
-// ⚠️ Ломает кросс-модельную идею (writer и reviewer могут быть одним вендором).
-// Использовать только для обкатки; в реале reviewer = Anthropic (reviewer-claude.ts).
+// ⚠️ Breaks the cross-model idea (the writer and the reviewer may be the same vendor).
+// Use only for trial runs; in real use reviewer = Anthropic (reviewer-claude.ts).
 import { REVIEWER_SCHEMA, systemPrompt, userPrompt } from './reviewer-claude.ts';
 import type { ReviewerVerdict, CallReviewerOptions } from './types.ts';
 
@@ -9,7 +9,7 @@ const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 
 function requireEnv(name: string): string {
   const v = process.env[name];
-  if (!v) throw new Error(`Не задана переменная окружения ${name}.`);
+  if (!v) throw new Error(`Environment variable ${name} is not set.`);
   return v;
 }
 
@@ -28,7 +28,7 @@ export async function callReviewer({
   model = process.env.OPENAI_REVIEWER_MODEL || process.env.OPENAI_WRITER_MODEL,
 }: CallReviewerOptions): Promise<ReviewerVerdict> {
   const apiKey = requireEnv('OPENAI_API_KEY');
-  if (!model) throw new Error('Не задана модель: export OPENAI_REVIEWER_MODEL=<id> (или OPENAI_WRITER_MODEL).');
+  if (!model) throw new Error('Model is not set: export OPENAI_REVIEWER_MODEL=<id> (or OPENAI_WRITER_MODEL).');
 
   const body = {
     model,
@@ -51,7 +51,7 @@ export async function callReviewer({
 
   const data: any = await res.json();
   const msg = data.choices?.[0]?.message;
-  if (msg?.refusal) throw new Error(`Модель отказалась: ${msg.refusal}`);
-  if (!msg?.content) throw new Error('Пустой ответ модели');
+  if (msg?.refusal) throw new Error(`Model refused: ${msg.refusal}`);
+  if (!msg?.content) throw new Error('Empty model response');
   return JSON.parse(msg.content) as ReviewerVerdict;
 }
