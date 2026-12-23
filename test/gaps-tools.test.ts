@@ -16,8 +16,10 @@ process.env.TESTDUEL_CACHE_DIR = path.join(root, 'node_modules', '.cache', 'test
 function projectWithoutTools(): string {
   const dir = gitProject();
   fs.rmSync(path.join(dir, 'node_modules')); // ссылка на общий node_modules → своя копия жёсткими ссылками
-  const cp = spawnSync('cp', ['-al', path.join(sampleProject, 'node_modules'), path.join(dir, 'node_modules')]);
+  // realpath: будь node_modules у sample-project ссылкой, `cp -a` скопировал бы саму ссылку, и удаление ниже прошло бы по оригиналу
+  const cp = spawnSync('cp', ['-al', fs.realpathSync(path.join(sampleProject, 'node_modules')), path.join(dir, 'node_modules')]);
   assert.equal(cp.status, 0, String(cp.stderr));
+  assert.equal(fs.lstatSync(path.join(dir, 'node_modules')).isSymbolicLink(), false, 'удалять пакеты можно только из копии');
   for (const pkg of ['@vitest/coverage-v8', '@stryker-mutator', '.bin/stryker']) fs.rmSync(path.join(dir, 'node_modules', pkg), { recursive: true });
   fs.rmSync(path.join(dir, 'stryker.config.json'));
   return dir;

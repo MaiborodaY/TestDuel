@@ -52,8 +52,19 @@ export function ensureAnalysisTools(depsDir: string): Tools | null {
       throw new Error(`Не удалось установить инструменты анализа: ${(res.error?.message ?? res.stderr).trim().slice(-1500)}`);
     }
     fs.writeFileSync(path.join(tmp, '.ready'), specs.join('\n'));
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tmp, dir);
+    // Тот же набор мог одновременно поставить другой запуск: готовый кэш не трогаем, им уже могут пользоваться.
+    const ready = (): boolean => fs.existsSync(path.join(dir, '.ready'));
+    if (ready()) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } else {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true }); // недоставленный остаток
+        fs.renameSync(tmp, dir);
+      } catch (err) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        if (!ready()) throw err;
+      }
+    }
   }
   return { dir: path.join(dir, 'node_modules'), links };
 }
