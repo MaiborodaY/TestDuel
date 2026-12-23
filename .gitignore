@@ -1,5 +1,7 @@
 node_modules/
 .env
+# общие принципы тестирования вашей команды: локальный файл, см. README
+rules/AUTOMATED_TESTING_GUIDELINES.md
 runs/
 coverage/
 reports/

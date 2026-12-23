@@ -1,11 +1,11 @@
-// TestDuel — M1 демо (без LLM). Запуск: npm run m1  (или npx tsx run-m1.ts)
+// TestDuel — M1 демо (без LLM). Запуск: npm run m1  (или npx tsx demos/m1.ts)
 import path from 'node:path';
 import url from 'node:url';
 import fs from 'node:fs';
-import { runSandbox } from './src/sandbox.ts';
-import type { TestFile } from './src/types.ts';
+import { runSandbox } from '../src/sandbox.ts';
+import type { TestFile } from '../src/types.ts';
 
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
 const projectDir = path.join(__dirname, 'sample-project');
 
 const mockWriterTest: TestFile = {

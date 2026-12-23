@@ -3,18 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TestDuel orchestrator (writer ↔ reviewer cross-model test generation)",
+  "description": "TestDuel: finds code without tests and writes the missing Vitest tests; real runs (coverage, mutation testing, the repository's own checks) decide, not a model's opinion",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "m1": "tsx run-m1.ts",
-    "m2": "tsx run-m2.ts",
-    "m3": "tsx run-m3.ts",
-    "m4": "tsx run-m4.ts",
-    "m5": "tsx run-m5.ts"
+    "test": "tsx --test test/*.test.ts",
+    "gaps": "tsx run-gaps.ts",
+    "cover": "tsx --env-file-if-exists=.env run-cover.ts",
+    "m1": "tsx demos/m1.ts",
+    "m2": "tsx demos/m2.ts",
+    "m3": "tsx --env-file-if-exists=.env demos/m3.ts",
+    "m4": "tsx --env-file-if-exists=.env demos/m4.ts",
+    "m5": "tsx --env-file-if-exists=.env demos/m5.ts"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0",
     "tsx": "^4.19.0",
-    "@types/node": "^22.0.0"
+    "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
   }
 }

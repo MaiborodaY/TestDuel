@@ -4,12 +4,12 @@
 import path from 'node:path';
 import url from 'node:url';
 import fs from 'node:fs';
-import { callReviewer as callReviewerClaude } from './src/reviewer-claude.ts';
-import { callReviewer as callReviewerOpenAI } from './src/reviewer-openai.ts';
-import { validateVerdict } from './src/gates.ts';
-import type { WriterOutput, RunResult } from './src/types.ts';
+import { callReviewer as callReviewerClaude } from '../src/reviewer-claude.ts';
+import { callReviewer as callReviewerOpenAI } from '../src/reviewer-openai.ts';
+import { validateVerdict } from '../src/gates.ts';
+import type { WriterOutput, RunResult } from '../src/types.ts';
 
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
 const projectDir = path.join(__dirname, 'sample-project');
 const target = 'src/math.ts';
 const targetSource = fs.readFileSync(path.join(projectDir, target), 'utf8');

@@ -3,11 +3,11 @@
 import path from 'node:path';
 import url from 'node:url';
 import fs from 'node:fs';
-import { callWriter } from './src/writer-openai.ts';
-import { runSandbox } from './src/sandbox.ts';
-import { evaluateGates, DEFAULT_GATES } from './src/gates.ts';
+import { callWriter } from '../src/writer-openai.ts';
+import { runSandbox } from '../src/sandbox.ts';
+import { evaluateGates, DEFAULT_GATES } from '../src/gates.ts';
 
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
 const projectDir = path.join(__dirname, 'sample-project');
 const target = 'src/math.ts';
 const targetSource = fs.readFileSync(path.join(projectDir, target), 'utf8');

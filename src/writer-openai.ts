@@ -1,13 +1,14 @@
 // TestDuel — GPT-writer (OpenAI). Встроенный fetch, Structured Outputs (JSON Schema, strict).
 // Env: OPENAI_API_KEY, OPENAI_WRITER_MODEL.
-import type { WriterOutput, CallWriterOptions, ReviewerVerdict } from './types.ts';
+import { defaultTestPath } from './gates.ts';
+import type { WriterOutput, CallWriterOptions } from './types.ts';
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 
 const WRITER_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['phase', 'target', 'test_intent', 'response_to_findings', 'files'],
+  required: ['phase', 'target', 'test_intent', 'response_to_findings', 'files', 'suspected_defects'],
   properties: {
     phase: { type: 'string', enum: ['plan', 'code'] },
     target: { type: 'string' },
@@ -48,6 +49,21 @@ const WRITER_SCHEMA = {
         },
       },
     },
+    suspected_defects: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'test_name', 'contract', 'observed', 'test_code'],
+        properties: {
+          title: { type: 'string' },
+          test_name: { type: 'string' },
+          contract: { type: 'string' },
+          observed: { type: 'string' },
+          test_code: { type: 'string' },
+        },
+      },
+    },
   },
 };
 
@@ -57,7 +73,7 @@ function requireEnv(name: string): string {
   return v;
 }
 
-function systemPrompt(rules: string): string {
+export function systemPrompt(rules: string): string {
   return [
     'Ты — инженер по тестам в системе TestDuel. Пишешь Vitest-тесты (TypeScript) для одного target-модуля.',
     '',
@@ -69,31 +85,40 @@ function systemPrompt(rules: string): string {
     '- phase="code": верни files=[{path, operation:"upsert", content}] — полный тест-файл; test_intent=null.',
     '  Если дан вердикт ревьюера — заполни response_to_findings: по каждому finding accept/reject + rationale + action.',
     '',
-    'Трогай только тест-файлы. Цель — пройти объективные ворота осмысленными тестами, не накручивая coverage пустышками.',
+    'Упавший тест. Если ошибся тест — исправь его. Если же тест верен по контракту (JSDoc, типы, имена, то, на что опираются',
+    'вызывающие), а код ведёт себя иначе — НЕ подгоняй ожидание под фактическое поведение. Убери этот тест из файла и опиши его',
+    'в suspected_defects: title; test_name (имя теста, как в отчёте о падении); contract (на что в контракте опираешься);',
+    'observed (что код делает на самом деле); test_code (код убранного теста). Решение примет человек. Иначе suspected_defects=[].',
+    '',
+    'Создавай только один указанный тест-файл; существующие файлы не изменяются. Ожидаемые значения выводи из контракта,',
+    'а не из реализации. Код тестов, имена тестов и комментарии — на английском.',
+    'Цель — осмысленные тесты, которые упадут при поломке поведения, а не накрутка coverage пустышками.',
     'Отвечай строго в JSON по заданной схеме.',
   ].join('\n');
 }
 
-interface UserPromptArgs {
-  phase: 'plan' | 'code';
-  target: string;
-  targetSource: string;
-  currentTest?: string | null;
-  verdict?: ReviewerVerdict | null;
-}
+type UserPromptArgs = Pick<CallWriterOptions, 'phase' | 'target' | 'targetSource' | 'currentTest' | 'verdict' | 'plan' | 'planFindings' | 'testPath' | 'context'>;
 
-function userPrompt({ phase, target, targetSource, currentTest, verdict }: UserPromptArgs): string {
-  const testPath = target.replace(/\.([cm]?[jt]s)$/, '.test.$1');
-  const importName = './' + (target.split('/').pop() ?? target).replace(/\.[cm]?[jt]s$/, '');
+export function userPrompt({ phase, target, targetSource, currentTest, verdict, plan = null, planFindings = [], testPath = defaultTestPath(target), context }: UserPromptArgs): string {
+  const importName = './' + (target.split('/').pop() ?? target).replace(/\.[cm]?[jt]sx?$/, '');
   let p = `TARGET: ${target}\n\nИсходник target:\n\`\`\`ts\n${targetSource}\n\`\`\`\n\n`;
+  if (context) p += `${context}\n\n`;
   if (phase === 'plan') {
     p += 'Режим PLAN. Сформируй test_intent для публичного поведения модуля: happy path, краевые и ошибочные кейсы.';
+    if (context) p += ' Не повторяй то, что уже проверяют существующие тесты.';
   } else {
-    p += `Режим CODE. Тест положи в "${testPath}", импортируя из "${importName}".`;
+    p += context
+      ? `Режим CODE. Тест положи в "${testPath}"; откуда импортировать — см. контекст репозитория.`
+      : `Режим CODE. Тест положи в "${testPath}", импортируя из "${importName}".`;
     if (currentTest) p += `\n\nТекущий тест:\n\`\`\`ts\n${currentTest}\n\`\`\``;
     if (verdict) {
       p += `\n\nВердикт ревьюера — ответь по каждому finding (accept/reject + rationale + action) и обнови тест:\n\`\`\`json\n${JSON.stringify(verdict, null, 2)}\n\`\`\``;
     } else {
+      // план и его ревью уже оплачены: первый тест пишется по ним, а не с нуля
+      if (plan) p += `\n\nТвой план теста (test_intent) — пиши по нему:\n\`\`\`json\n${JSON.stringify(plan, null, 2)}\n\`\`\``;
+      if (planFindings.length > 0) {
+        p += `\n\nЗамечания ревьюера к плану — учти их в тесте:\n${planFindings.map((f) => `- (${f.severity}) ${f.issue}${f.suggestion ? ` Предложение: ${f.suggestion}` : ''}`).join('\n')}`;
+      }
       p += '\n\nЭто первый драфт: response_to_findings=[].';
     }
   }
@@ -107,6 +132,10 @@ export async function callWriter({
   rules,
   currentTest = null,
   verdict = null,
+  plan = null,
+  planFindings = [],
+  testPath,
+  context,
   model = process.env.OPENAI_WRITER_MODEL,
 }: CallWriterOptions): Promise<WriterOutput> {
   const apiKey = requireEnv('OPENAI_API_KEY');
@@ -116,7 +145,7 @@ export async function callWriter({
     model,
     messages: [
       { role: 'system', content: systemPrompt(rules) },
-      { role: 'user', content: userPrompt({ phase, target, targetSource, currentTest, verdict }) },
+      { role: 'user', content: userPrompt({ phase, target, targetSource, currentTest, verdict, plan, planFindings, testPath, context }) },
     ],
     response_format: {
       type: 'json_schema',

@@ -1,0 +1,57 @@
+// Форма запроса и разбор ответа на локальном HTTP-сервере вместо Anthropic.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { callReviewer } from '../src/reviewer-claude.ts';
+
+const verdict = { phase: 'code_review', verdict: 'approve', summary: 'ok', findings: [] };
+const reply = (stop_reason: string, content: unknown[]) => ({
+  id: 'msg_1', type: 'message', role: 'assistant', model: 'stub', stop_reason, stop_sequence: null, content,
+  usage: { input_tokens: 1, output_tokens: 1 },
+});
+const good = reply('end_turn', [
+  { type: 'thinking', thinking: '', signature: 's' },
+  { type: 'text', text: JSON.stringify(verdict), citations: null },
+]);
+
+let replies: unknown[] = [];
+let requests: any[] = [];
+const server = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  requests.push(JSON.parse(body));
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify(replies.shift()));
+});
+
+before(async () => {
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.ANTHROPIC_API_KEY = 'fake';
+});
+after(() => { server.closeAllConnections(); server.close(); });
+beforeEach(() => { replies = []; requests = []; });
+
+const call = () => callReviewer({ phase: 'code_review', target: 'src/math.ts', targetSource: '', testCode: '', rules: '', model: 'stub' });
+
+test('запрос без forced tool use, вердикт читается после thinking-блока', async () => {
+  replies = [good];
+  assert.deepEqual(await call(), verdict);
+  assert.equal(requests[0].tool_choice, undefined);
+  assert.equal(requests[0].tools, undefined);
+  assert.equal(requests[0].output_config.format.type, 'json_schema');
+  assert.ok(requests[0].max_tokens >= 16000);
+});
+
+test('schema_enforcement_failed повторяется один раз', async () => {
+  replies = [reply('schema_enforcement_failed', []), good];
+  assert.deepEqual(await call(), verdict);
+  assert.equal(requests.length, 2);
+});
+
+test('обрезанный ответ и отказ — ошибка, а не вердикт', async () => {
+  replies = [reply('max_tokens', [{ type: 'text', text: '{"verdict":"appr', citations: null }]), reply('refusal', [])];
+  await assert.rejects(call(), /stop_reason=max_tokens/);
+  await assert.rejects(call(), /stop_reason=refusal/);
+});

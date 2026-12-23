@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "run-m1.ts", "run-m2.ts", "run-m3.ts", "run-m4.ts", "run-m5.ts"],
+  "include": ["src/**/*.ts", "test/**/*.ts", "demos/**/*.ts", "run-gaps.ts", "run-cover.ts"],
   "exclude": ["node_modules", "sample-project"]
 }

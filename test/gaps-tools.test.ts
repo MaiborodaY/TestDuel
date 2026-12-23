@@ -1,0 +1,49 @@
+// Проект без coverage и Stryker: инструменты берутся из кэша TestDuel.
+// При первом запуске нужен доступ к npm; дальше кэш переиспользуется.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import url from 'node:url';
+import { analyzeGaps } from '../src/gaps.ts';
+import { createWorkspace } from '../src/sandbox.ts';
+import { footprint, gitProject, sampleProject } from './helpers.ts';
+
+const root = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..');
+process.env.TESTDUEL_CACHE_DIR = path.join(root, 'node_modules', '.cache', 'testduel');
+
+function projectWithoutTools(): string {
+  const dir = gitProject();
+  fs.rmSync(path.join(dir, 'node_modules')); // ссылка на общий node_modules → своя копия жёсткими ссылками
+  const cp = spawnSync('cp', ['-al', path.join(sampleProject, 'node_modules'), path.join(dir, 'node_modules')]);
+  assert.equal(cp.status, 0, String(cp.stderr));
+  for (const pkg of ['@vitest/coverage-v8', '@stryker-mutator', '.bin/stryker']) fs.rmSync(path.join(dir, 'node_modules', pkg), { recursive: true });
+  fs.rmSync(path.join(dir, 'stryker.config.json'));
+  return dir;
+}
+
+test('покрытие и мутации работают без установки чего-либо в сам проект', () => {
+  const dir = projectWithoutTools();
+  const before = footprint(dir);
+
+  const report = analyzeGaps({ projectDir: dir, mutate: ['src/math.ts'] });
+
+  assert.equal(footprint(dir), before);
+  assert.equal(fs.existsSync(path.join(dir, 'node_modules/@vitest/coverage-v8')), false);
+  assert.equal(report.tools.from_cache, true);
+  assert.equal(report.tools.coverage, report.tools.vitest); // версии обязаны совпадать
+  assert.equal(report.base, null);
+  assert.deepEqual(report.totals, { files: 1, files_never_loaded: 0, lines_total: report.totals.lines_total, lines_covered: report.totals.lines_total });
+  assert.equal(report.mutation?.status, 'ok', report.mutation?.error);
+  assert.deepEqual(report.mutation!.survivors.map((s) => [s.line, s.mutator]), [[23, 'EqualityOperator'], [24, 'EqualityOperator']]);
+});
+
+test('без Docker кэш инструментов не используется молча', () => {
+  process.env.TESTDUEL_ISOLATION = 'process';
+  try {
+    assert.throws(() => createWorkspace(sampleProject, { dir: '/nonexistent', links: [] }), /только в Docker/);
+  } finally {
+    delete process.env.TESTDUEL_ISOLATION;
+  }
+});

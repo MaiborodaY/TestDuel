@@ -20,6 +20,11 @@ export async function callReviewer({
   testCode,
   runResult = null,
   rules,
+  context,
+  suspectedDefects,
+  writerObjections,
+  previousFindings,
+  approved,
   model = process.env.OPENAI_REVIEWER_MODEL || process.env.OPENAI_WRITER_MODEL,
 }: CallReviewerOptions): Promise<ReviewerVerdict> {
   const apiKey = requireEnv('OPENAI_API_KEY');
@@ -29,7 +34,7 @@ export async function callReviewer({
     model,
     messages: [
       { role: 'system', content: systemPrompt(rules) },
-      { role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult }) },
+      { role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects, writerObjections, previousFindings, approved }) },
     ],
     response_format: {
       type: 'json_schema',

@@ -1,0 +1,262 @@
+// Режим ветки: тест пишется на строки, изменённые относительно базовой ветки, и принимается по ним же.
+import { describe, it, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildContext, changeFor, renderContext } from '../src/context.ts';
+import { analyzeGaps } from '../src/gaps.ts';
+import { renderCoverSummary } from '../src/cover.ts';
+import { evaluateGates } from '../src/gates.ts';
+import { runTarget } from '../src/orchestrator.ts';
+import { planChanges, renderChangeSummary } from '../src/pr.ts';
+import { userPrompt as reviewerPrompt } from '../src/reviewer-claude.ts';
+import { runSandbox } from '../src/sandbox.ts';
+import type { ChangedFileGap, GapReport } from '../src/gaps.ts';
+import type { ChangeOutcome } from '../src/pr.ts';
+import type { LineRange } from '../src/git.ts';
+import type { RunResult } from '../src/types.ts';
+import { gitProject, projectCopy, recordingReviewer, sampleProject, stubWriter } from './helpers.ts';
+
+// В ветке к давно существующему math.ts (26 строк, свои тесты есть) добавлена функция: строки 27-30.
+const math = fs.readFileSync(path.join(sampleProject, 'src/math.ts'), 'utf8');
+const withIsEven = `${math}\nexport function isEven(n: number): boolean {\n  return n % 2 === 0;\n}\n`;
+const focus: LineRange[] = [[27, 30]];
+const head = "import { it, expect } from 'vitest';\nimport { isEven } from './math';\n\n";
+const weak = `${head}it('recognises an even number', () => {\n  expect(isEven(4)).toBe(true);\n});\n`;
+const strong = `${weak}\nit('rejects an odd number', () => {\n  expect(isEven(3)).toBe(false);\n});\n`;
+const extra = (content: string) => ({ path: 'src/math.extra.test.ts', content });
+const lineOf = (s: { location: string }): number => Number(s.location.split(':')[1]);
+
+describe('прогон по изменённым строкам', { concurrency: true }, () => {
+  it('мутации и покрытие считаются только по изменённым строкам', () => {
+    const projectDir = projectCopy({ 'src/math.ts': withIsEven });
+    const options = { projectDir, targetFile: 'src/math.ts', testFile: extra(weak), flakyRuns: 1, relatedTests: ['src/math.test.ts'] };
+    const scoped = runSandbox({ ...options, focus });
+    const whole = runSandbox(options);
+
+    // v8 считает исполняемой каждую строку функции (28-30); пустая строка 27 — нет
+    assert.deepEqual(scoped.coverage?.changed, { executable: 3, covered: 3, uncovered: [] });
+    assert.equal(whole.coverage?.changed, undefined);
+
+    // слабый тест не отличает `n % 2 === 0` от `true`; старые выжившие мутанты clamp в область не входят
+    assert.equal(scoped.mutation?.mode, 'changed_lines');
+    assert.deepEqual(scoped.mutation?.survivors.map((s) => [lineOf(s), s.replacement]), [[29, 'true']]);
+    assert.ok(whole.mutation!.survivors.some((s) => lineOf(s) < 27), 'по всему файлу видны и старые мутанты clamp');
+    assert.ok(scoped.mutation!.killed + scoped.mutation!.survived < whole.mutation!.killed + whole.mutation!.survived);
+  });
+
+  it('непокрытая изменённая строка видна до и после нового теста', () => {
+    const projectDir = projectCopy({ 'src/math.ts': withIsEven });
+    const untouched = "import { it, expect } from 'vitest';\nimport { sum } from './math';\n\nit('adds', () => {\n  expect(sum([1, 2])).toBe(3);\n});\n";
+    const run = runSandbox({ projectDir, targetFile: 'src/math.ts', testFile: extra(untouched), flakyRuns: 1, focus });
+    // объявление функции выполняется при загрузке модуля, тело — никогда
+    assert.deepEqual(run.coverage?.changed, { executable: 3, covered: 1, uncovered: [[29, 30]] });
+    // и мутанты там — «код не выполнялся», а не «выполнялся, но тесты не заметили»
+    assert.deepEqual(run.mutation?.survivors.map((s) => s.status), Array(5).fill('NoCoverage'));
+    assert.deepEqual({ survived: run.mutation?.survived, no_coverage: run.mutation?.no_coverage, score: run.mutation?.score }, { survived: 0, no_coverage: 5, score: 0 });
+  });
+
+  it('цикл принимает тест по изменённым строкам, не требуя закрыть старые пробелы файла', async () => {
+    const projectDir = projectCopy({ 'src/math.ts': withIsEven });
+    const context = buildContext(projectDir, 'src/math.ts', { uncovered: [[29, 29]], untested_functions: ['isEven'], survivors: [] }, focus);
+    assert.equal(context.testPath, 'src/math.extra.test.ts'); // math.test.ts уже есть и не перезаписывается
+
+    const { callWriter } = stubWriter(extra(strong));
+    const reviewer = recordingReviewer();
+    const res = await runTarget({ callWriter, callReviewer: reviewer.callReviewer }, { projectDir, target: 'src/math.ts', context, writerRules: '', reviewerRules: '' });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.finalRun?.mutation?.mode, 'changed_lines');
+    assert.deepEqual(res.finalRun?.mutation?.survivors, []);
+    assert.deepEqual(res.finalRun?.coverage?.changed, { executable: 3, covered: 3, uncovered: [] });
+    // reviewer видел, что измерено по изменению, и мутантов clamp ему разбирать не пришлось
+    assert.deepEqual(reviewer.calls.find((c) => c.phase === 'code_review')?.runResult?.coverage?.changed, { executable: 3, covered: 3, uncovered: [] });
+    assert.equal(reviewer.calls.filter((c) => c.runResult?.stage === 'candidate_final').length, 0);
+  });
+});
+
+test('отчёт о пробелах не выдаёт невыполненный код за слабую проверку', () => {
+  // в ветке одна новая функция, её никто не вызывает: Stryker в таком случае прогоняет все тесты на каждом мутанте
+  const dir = gitProject();
+  fs.writeFileSync(path.join(dir, 'src/math.ts'), withIsEven);
+  const report = analyzeGaps({ projectDir: dir, base: 'HEAD' });
+
+  assert.deepEqual(report.mutation?.survivors, []);
+  assert.deepEqual(report.mutation?.files, [{ file: 'src/math.ts', killed: 0, survived: 0, no_coverage: 5, ignored: 0, score: 0 }]);
+  assert.deepEqual(planChanges(report).targets, [{ file: 'src/math.ts', kind: 'logic', executable: 3, missed: 2, survivors: 0 }]);
+});
+
+test('изменение, в котором нечего мутировать, считается проверенным, а не «неизмеренным»', () => {
+  const dir = gitProject();
+  fs.writeFileSync(path.join(dir, 'src/math.ts'), `${math}\nexport const LIMIT = 10;\n`); // выполняется при загрузке модуля тестами
+  const report = analyzeGaps({ projectDir: dir, base: 'HEAD' });
+
+  assert.deepEqual(report.mutation?.files, [{ file: 'src/math.ts', killed: 0, survived: 0, no_coverage: 0, ignored: 0, score: null }]);
+  assert.deepEqual(planChanges(report), {
+    targets: [], skipped: [{ file: 'src/math.ts', reason: 'existing tests run every changed line, and there is nothing to mutate in them' }],
+  });
+});
+
+test('модели видят область: какие строки изменены, с номерами, и что пробелы — в них', () => {
+  const projectDir = projectCopy({ 'src/math.ts': withIsEven, 'src/fresh.ts': 'export function one(): number {\n  return 1;\n}\n' });
+  const gap = { uncovered: [[29, 29]] as LineRange[], untested_functions: ['isEven'], survivors: [] };
+
+  const text = renderContext(buildContext(projectDir, 'src/math.ts', gap, focus));
+  assert.match(text, /### Scope of this run: the change under review\n\nThis run is about the lines of `src\/math\.ts` that changed in this branch: 27-30\. Write tests for the behavior these lines implement or alter\./);
+  assert.ok(text.includes('  28 | export function isEven(n: number): boolean {\n  29 |   return n % 2 === 0;\n  30 | }'), text);
+  assert.ok(!text.includes(' | export function clamp'), 'неизменённый код в выдержку не попадает');
+  assert.match(text, /### Known gaps in the changed lines \(measured by the runner/);
+  assert.match(text, /At acceptance, mutation testing runs on the changed lines only\./);
+
+  // новый файл целиком: выдержка повторяла бы исходник
+  const fresh = renderContext(buildContext(projectDir, 'src/fresh.ts', null, [[1, 3]]));
+  assert.match(fresh, /`src\/fresh\.ts` is new in this branch, so the scope is the whole file\./);
+  assert.doesNotMatch(fresh, / {3}1 \| /);
+
+  // обычный режим: области нет
+  const plain = renderContext(buildContext(projectDir, 'src/math.ts', gap));
+  assert.doesNotMatch(plain, /Scope of this run|in the changed lines/);
+  assert.match(plain, /### Known gaps \(measured by the runner/);
+});
+
+// Отчёт gaps с --base, только то, что нужно планировщику.
+const changedFile = (file: string, o: Partial<ChangedFileGap> = {}): ChangedFileGap => ({
+  file, kind: 'logic', measured: true, changed: [[1, 10]], executable: 4, covered: 4, uncovered: [], untested_functions: [], ...o,
+});
+const reportWith = (source: ChangedFileGap[], mutation: Partial<NonNullable<GapReport['mutation']>> | null = {}): GapReport => ({
+  repo: { name: 'shop', path: '/repo', git: { commit: 'abc1234', branch: 'feature/fees', dirty: false } },
+  base: { ref: 'origin/main', merge_base: 'def5678' },
+  changed: { source, tests: ['src/old.test.ts'], other: 2 },
+  mutation: mutation && { status: 'ok', files: [], survivors: [], ...mutation },
+} as unknown as GapReport);
+const mutated = (file: string, killed: number, survived = 0) => ({ file, killed, survived, no_coverage: 0, ignored: 0, score: 100 });
+const survivor = (file: string, line: number) => ({ file, line, mutator: 'ConditionalExpression', replacement: 'true' });
+
+test('в работу идут файлы, где изменённые строки не проверены; остальным названа причина', () => {
+  const report = reportWith([
+    changedFile('src/weak.ts'),                                                    // строки выполняются, но мутант выжил
+    changedFile('src/untested.ts', { covered: 1, uncovered: [[4, 6]] }),           // три строки без тестов
+    changedFile('src/half.ts', { covered: 3, uncovered: [[9, 9]], kind: 'io' }),
+    changedFile('src/done.ts'),
+    changedFile('src/consts.ts'),
+    changedFile('src/unknown.ts'),
+    changedFile('src/types.ts', { executable: 0, covered: 0 }),
+    changedFile('src/excluded.ts', { measured: false, executable: 0, covered: 0 }),
+    changedFile('src/Button.tsx', { kind: 'ui', covered: 0, uncovered: [[1, 10]] }),
+    changedFile('src/useCart.ts', { kind: 'hook', covered: 0, uncovered: [[1, 10]] }),
+  ], {
+    files: [mutated('src/weak.ts', 3, 1), mutated('src/done.ts', 5), mutated('src/consts.ts', 0), mutated('src/half.ts', 2)],
+    survivors: [survivor('src/weak.ts', 3), survivor('src/done.ts', 50)], // строка 50 в ветке не менялась
+  });
+
+  const plan = planChanges(report);
+  // сначала то, до чего тесты не доходят вовсе
+  assert.deepEqual(plan.targets, [
+    { file: 'src/untested.ts', kind: 'logic', executable: 4, missed: 3, survivors: 0 },
+    { file: 'src/half.ts', kind: 'io', executable: 4, missed: 1, survivors: 0 },
+    { file: 'src/weak.ts', kind: 'logic', executable: 4, missed: 0, survivors: 1 },
+  ]);
+  assert.deepEqual(Object.fromEntries(plan.skipped.map((s) => [s.file, s.reason])), {
+    'src/done.ts': 'already tested: existing tests run every changed line and notice every mutant in them',
+    'src/consts.ts': 'existing tests run every changed line, and there is nothing to mutate in them',
+    'src/unknown.ts': 'existing tests run every changed line (mutants in them were not measured)',
+    'src/types.ts': 'no executable lines changed',
+    'src/excluded.ts': "not in the coverage data (excluded by the project's coverage settings, or it has no executable code)",
+    'src/Button.tsx': 'React component: `react-dom` is not installed, so a test has nothing to render it with',
+    'src/useCart.ts': 'React hook: testing it needs a DOM environment and @testing-library/react, which this repository does not have',
+  });
+
+  // есть чем рендерить — компоненты идут в работу; хуки ждут DOM-окружения и Testing Library
+  const rendered = planChanges(report, { ui: 'static', maxFiles: 10 });
+  assert.deepEqual(rendered.targets.map((t) => t.file), ['src/Button.tsx', 'src/untested.ts', 'src/half.ts', 'src/weak.ts']);
+  assert.match(rendered.skipped.find((s) => s.file === 'src/useCart.ts')?.reason ?? '', /^React hook: testing it needs a DOM environment/);
+  assert.deepEqual(planChanges(report, { ui: 'dom', maxFiles: 10 }).targets.map((t) => t.file), ['src/Button.tsx', 'src/useCart.ts', 'src/untested.ts', 'src/half.ts', 'src/weak.ts']);
+
+  // до части файлов мутационный анализ не дошёл: причина названа
+  const partial = planChanges({ ...report, mutation: { ...report.mutation!, omitted_files: 2 } });
+  assert.equal(partial.skipped.find((s) => s.file === 'src/unknown.ts')?.reason, 'existing tests run every changed line (mutants in them were not measured: the analysis mutates a limited number of files per run)');
+
+  // лимит: лишнее не теряется молча
+  const limited = planChanges(report, { maxFiles: 1 });
+  assert.deepEqual(limited.targets.map((t) => t.file), ['src/untested.ts']);
+  assert.deepEqual(limited.skipped.filter((s) => /limit/.test(s.reason)).map((s) => s.file), ['src/half.ts', 'src/weak.ts']);
+  assert.equal(limited.skipped.find((s) => s.file === 'src/weak.ts')?.reason, 'over the limit of 1 file(s) per run (--max-files)');
+
+  // файл назван явно: берётся только он, даже если это компонент
+  assert.deepEqual(planChanges(report, { only: 'src/Button.tsx' }), {
+    targets: [{ file: 'src/Button.tsx', kind: 'ui', executable: 4, missed: 4, survivors: 0 }], skipped: [],
+  });
+  assert.deepEqual(planChanges(report, { only: 'src/not-changed.ts' }), { targets: [], skipped: [] });
+  assert.throws(() => planChanges({ ...report, changed: null }), /без --base/);
+});
+
+test('пробелы файла в режиме ветки — только в изменённых строках', () => {
+  const report = reportWith([changedFile('src/a.ts', { changed: [[3, 5], [9, 9]], covered: 2, uncovered: [[4, 5]], untested_functions: ['added'] })], {
+    survivors: [survivor('src/a.ts', 9), survivor('src/a.ts', 7), survivor('src/b.ts', 2)], // строка 7 не менялась
+  });
+  assert.deepEqual(changeFor(report, 'src/a.ts'), {
+    focus: [[3, 5], [9, 9]],
+    gap: { uncovered: [[4, 5]], untested_functions: ['added'], survivors: [{ line: 9, mutator: 'ConditionalExpression', replacement: 'true' }] },
+  });
+  assert.equal(changeFor(report, 'src/b.ts'), null);
+});
+
+const run = (o: Partial<RunResult>): RunResult => ({ target: 'src/a.ts', stage: 'candidate_final', tests_pass: true, flaky: false, coverage: null, mutation: null, raw: { vitest_runs: [0], stryker_exit: 0 }, ...o });
+const noMutants = { mode: 'changed_lines', score: null, killed: 0, timeout: 0, survived: 0, no_coverage: 0, survivors: [] };
+
+test('в изменённых строках нечего мутировать — это не низкий балл', () => {
+  const gate = evaluateGates({ runResult: run({ mutation: noMutants }) });
+  assert.equal(gate.passed, true);
+  assert.deepEqual(gate.warnings, []);
+  assert.equal(gate.checks.find((c) => c.name === 'mutation_score')?.detail, 'мутантов в области проверки нет');
+
+  // и в итоге по файлу это сказано прямо, а не «100%»
+  const summary = renderCoverSummary({ target: 'src/a.ts', outcome: 'accepted', rounds: 1, testPath: 'src/a.test.ts', suspectedDefects: [], finalTest: '', finalRun: run({ mutation: noMutants }), transcript: [] });
+  assert.match(summary, /- Mutation testing of the changed lines: Stryker generated no mutants there, so it says nothing about the strength of these tests/);
+
+  // а настоящий низкий балл по-прежнему отмечается
+  assert.deepEqual(evaluateGates({ runResult: run({ mutation: { ...noMutants, score: 50, killed: 1, survived: 1 } }) }).warnings, ['mutation_score']);
+});
+
+test('reviewer знает, что измерено по изменённым строкам, а не по всему файлу', () => {
+  const coverage = { target_line: 40, target_branch: 50, target_funcs: 60, changed: { executable: 6, covered: 4, uncovered: [[12, 13]] as LineRange[] } };
+  const prompt = reviewerPrompt({ phase: 'code_review', target: 'src/a.ts', targetSource: '', testCode: '', runResult: run({ coverage, mutation: { ...noMutants, killed: 3, score: 100 } }) });
+  assert.match(prompt, /изменённые строки \(область этой проверки\): исполняемых 6, тестами выполняется 4; не выполняются строки 12-13/);
+  assert.match(prompt, /mutation \(только по изменённым строкам\): killed 3, survived 0/);
+
+  const whole = reviewerPrompt({ phase: 'code_review', target: 'src/a.ts', targetSource: '', testCode: '', runResult: run({ coverage: { ...coverage, changed: undefined }, mutation: { ...noMutants, mode: 'target_file', killed: 3, score: 100 } }) });
+  assert.doesNotMatch(whole, /изменённы/);
+});
+
+test('общий итог по ветке: что стало с каждым файлом и что оставлено', () => {
+  const report = reportWith([changedFile('src/fee.ts'), changedFile('src/ids.ts'), changedFile('src/Button.tsx', { kind: 'ui', covered: 0 })]);
+  const plan = {
+    targets: [{ file: 'src/fee.ts', kind: 'logic' as const, executable: 4, missed: 3, survivors: 0 }, { file: 'src/ids.ts', kind: 'logic' as const, executable: 2, missed: 2, survivors: 0 }],
+    skipped: [{ file: 'src/Button.tsx', reason: 'React component: `react-dom` is not installed, so a test has nothing to render it with' }],
+  };
+  const done = { covered: 4, executable: 4, uncovered: [] };
+  const outcomes: ChangeOutcome[] = [
+    {
+      target: plan.targets[0], status: 'accepted', blockers: [], testPath: 'src/fee.test.ts', dir: 'files/01-src-fee',
+      result: { suspectedDefects: [{}], transcript: [], finalRun: run({ coverage: { target_line: 100, target_branch: 100, target_funcs: 100, changed: done }, mutation: { ...noMutants, killed: 5, timeout: 1, score: 100 } }) } as unknown as ChangeOutcome['result'],
+    },
+    { target: plan.targets[1], status: 'blocked', blockers: ['Cannot find module ./ids\n  at line 2'], testPath: 'src/ids.test.ts', result: null, dir: 'files/02-src-ids' },
+  ];
+
+  const text = renderChangeSummary(report, plan, outcomes);
+  assert.match(text, /^# TestDuel: tests for the changes in `feature\/fees`\n/);
+  assert.match(text, /- Repository: `shop` at `abc1234`, compared with `origin\/main` \(merge base `def5678`\)/);
+  assert.match(text, /- Changed: 3 source file\(s\), 1 test file\(s\), 2 other/);
+  assert.match(text, /- Result: 1 accepted, 0 need a human, 1 not started/);
+  assert.ok(text.includes('| `src/fee.ts` | accepted, 1 suspected defect(s) | 1 of 4 → 4 of 4 | 6 of 6 | `src/fee.test.ts` | [files/01-src-fee](files/01-src-fee/) |'), text);
+  assert.ok(text.includes('- `src/ids.ts`: Cannot find module ./ids\n'), text);
+  assert.ok(text.includes('- `src/Button.tsx`: React component: `react-dom` is not installed, so a test has nothing to render it with'), text);
+  assert.match(text, /## Tests changed in this branch\n\n- `src\/old\.test\.ts`/);
+  assert.match(text, /Nothing was written to the repository\. The tests that passed are in `tests\/`/);
+
+  // пробный режим: только план, без обещаний
+  const dry = renderChangeSummary(report, plan, outcomes.map((o) => ({ ...o, status: 'planned' as const, result: null })), { dryRun: true });
+  assert.match(dry, /> Dry run: no model was called and no test was written\./);
+  assert.ok(dry.includes('| `src/fee.ts` | planned | 1 of 4 |'), dry);
+  assert.doesNotMatch(dry, /Taking the tests|- Result:/);
+});

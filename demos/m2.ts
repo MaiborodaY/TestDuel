@@ -1,11 +1,11 @@
 // TestDuel — M2 демо: ворота к run_result (без LLM). Запуск: npm run m2
 import path from 'node:path';
 import url from 'node:url';
-import { runSandbox } from './src/sandbox.ts';
-import { evaluateGates, DEFAULT_GATES } from './src/gates.ts';
-import type { TestFile, GatesConfig } from './src/types.ts';
+import { runSandbox } from '../src/sandbox.ts';
+import { evaluateGates, DEFAULT_GATES } from '../src/gates.ts';
+import type { TestFile, GatesConfig } from '../src/types.ts';
 
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+const __dirname = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..'); // корень проекта
 const projectDir = path.join(__dirname, 'sample-project');
 
 const mockTest: TestFile = {
