@@ -24,6 +24,7 @@ export async function callReviewer({
   suspectedDefects,
   writerObjections,
   previousFindings,
+  previousTest,
   approved,
   model = process.env.OPENAI_REVIEWER_MODEL || process.env.OPENAI_WRITER_MODEL,
 }: CallReviewerOptions): Promise<ReviewerVerdict> {
@@ -34,7 +35,7 @@ export async function callReviewer({
     model,
     messages: [
       { role: 'system', content: systemPrompt(rules) },
-      { role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects, writerObjections, previousFindings, approved }) },
+      { role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects, writerObjections, previousFindings, previousTest, approved }) },
     ],
     response_format: {
       type: 'json_schema',

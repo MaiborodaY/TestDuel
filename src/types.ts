@@ -153,6 +153,7 @@ export interface CallReviewerOptions {
   suspectedDefects?: SuspectedDefect[];
   writerObjections?: WriterObjection[];
   previousFindings?: Finding[]; // findings of the previous review of this test: unfixed ones repeat with the same id
+  previousTest?: string | null; // the variant that review looked at: shows what the writer changed since
   approved?: ApprovedTest | null; // previous variant already approved: review only what changed since
   model?: string;
   maxTokens?: number;

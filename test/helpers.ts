@@ -37,6 +37,26 @@ export function stubWriter(...drafts: Draft[]) {
   return { callWriter, calls };
 }
 
+// A review request in which every part the prompt is built from carries its own mark: a reviewer module that drops
+// one of them on the way to the model sends a request without that mark.
+export const reviewMarks = ['RULES-MARK', 'SOURCE-MARK', 'TEST-MARK', 'CONTEXT-MARK', 'CHECKS-MARK', 'DEFECT-MARK', 'OBJECTION-MARK', 'FINDING-MARK', 'PREVIOUS-MARK'];
+export function markedReview(): CallReviewerOptions {
+  return {
+    phase: 'code_review', target: 'src/math.ts', targetSource: 'SOURCE-MARK', testCode: 'TEST-MARK', rules: 'RULES-MARK', model: 'stub',
+    context: 'CONTEXT-MARK',
+    runResult: {
+      target: 'src/math.ts', stage: 'fast', tests_pass: true, flaky: false,
+      coverage: { target_line: 100, target_branch: 100, target_funcs: 100 }, mutation: null,
+      raw: { vitest_runs: [0], stryker_exit: null },
+      repo_checks: { format: 'applied', types: { status: 'ok', problems: [] }, lint: { status: 'skipped', reason: 'CHECKS-MARK', problems: [] } },
+    },
+    suspectedDefects: [{ title: 'DEFECT-MARK', test_name: 'does x', contract: 'C', observed: 'O', test_code: 'it()', run_failure: null }],
+    writerObjections: [{ issue: 'no test for zero', rationale: 'OBJECTION-MARK' }],
+    previousFindings: [{ id: 'F1', severity: 'major', rule: 'cases', location: 'a.test.ts', issue: 'FINDING-MARK', evidence: [], suggestion: '' }],
+    previousTest: 'PREVIOUS-MARK',
+  };
+}
+
 export const approvingReviewer = async (o: CallReviewerOptions): Promise<ReviewerVerdict> => (
   { phase: o.phase, verdict: 'approve', summary: 'ok', findings: [] }
 );

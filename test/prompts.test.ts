@@ -33,7 +33,8 @@ test('with surviving mutants the reviewer is asked to decide on each one, not to
     mutation: { mode: 'target_file', score: 50, killed: n, timeout: 0, survived: n, no_coverage: 0, survivors: Array.from({ length: n }, () => survivor) },
   });
   const triage = reviewerPrompt({ ...base, phase: 'code_review', testCode: 'it()', runResult: withSurvivors(1) });
-  assert.match(triage, /Now decide only on the surviving mutants/);
+  assert.match(triage, /Now decide only on the surviving mutants, for each of them:/);
+  assert.match(triage, /Mutants that expose the same missing case make one finding, with the survived_mutant line of each of them in evidence\./);
   assert.doesNotMatch(triage, /Review the test against the rules/);
 
   // without surviving mutants: an ordinary review
@@ -100,6 +101,24 @@ test('reviewer sees the findings of the previous review and repeats unfixed ones
   assert.match(prompt, /Findings of the previous review of this test \(the writer responded to them and updated the test\):\n- \[F1\] \(major\) zero is not tested\n- \[F2\] \(minor\) vague test name\nIf a finding is still not fixed, repeat it with the same id\. Do not repeat fixed ones\. Give new findings new ids\.\n/);
 
   assert.doesNotMatch(reviewerPrompt({ ...base, phase: 'code_review', testCode: 'it()', runResult: fastRun }), /previous review/);
+});
+
+test('a review must name every missing case at once; a repeat review sees the previous variant and blocks on a missing case only if it is open or new', () => {
+  const first = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun });
+  assert.match(first, /Review the test against the rules\. Name every missing case you see in this review:\nin a later review a case that is already missing now and that you did not name is minor at most\.\n/);
+  assert.doesNotMatch(first, /This is a repeat review|The variant that review looked at/);
+
+  const previousFindings = [{ id: 'F1', severity: 'major' as const, rule: 'cases', location: 'a.test.ts', issue: 'zero is not tested', evidence: [], suggestion: '' }];
+  const repeat = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun, previousFindings, previousTest: "it('old')" });
+  assert.ok(repeat.includes("Give new findings new ids.\nThe variant that review looked at:\n```ts\nit('old')\n```\n\n"), repeat);
+  assert.match(repeat, /This is a repeat review: [\s\S]*\nA missing case is blocker\/major only if it is a previous finding that is still open or if the changes created it\.\nA case that was already missing in the variant of the previous review and that you did not name then is minor at most\.\nA defect in what the test does assert may be raised whenever you see it\.\n/);
+  assert.doesNotMatch(repeat, /Name every missing case you see in this review/);
+
+  // after approval the comparison is with the approved variant, and the instruction is the one about changes
+  const approved = { test: "it('approved')", findings: previousFindings };
+  const change = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun, previousFindings, previousTest: "it('old')", approved });
+  assert.match(change, /Review only what changed relative to the approved variant/);
+  assert.doesNotMatch(change, /The variant that review looked at|This is a repeat review|Name every missing case you see in this review/);
 });
 
 test('writer writes the first test from its own plan and the findings on it', () => {

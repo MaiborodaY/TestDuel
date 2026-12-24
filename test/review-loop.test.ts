@@ -38,7 +38,7 @@ function scriptedReviewer({ fast, triage = [] }: { fast: Finding[][]; triage?: F
 }
 
 type Deps = { callWriter: (o: CallWriterOptions) => Promise<WriterOutput>; callReviewer: (o: CallReviewerOptions) => Promise<ReviewerVerdict> };
-const run = (deps: Deps, maxRounds?: number) => runTarget(deps, { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', maxRounds });
+const run = (deps: Deps, maxRounds?: number, maxMutantRounds?: number) => runTarget(deps, { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', maxRounds, maxMutantRounds });
 const types = (res: Awaited<ReturnType<typeof run>>) => res.transcript.map((e) => e.type);
 const reason = (res: Awaited<ReturnType<typeof run>>) => res.transcript.find((e) => e.type === 'escalate')?.reason;
 
@@ -57,6 +57,9 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     // each next review knows the previous findings; mutant triage runs without them
     assert.deepEqual(reviewer.fast().map((c) => c.previousFindings?.map((f) => f.id)), [[], ['A', 'N'], ['B', 'N']]);
     assert.deepEqual(reviewer.triage().map((c) => c.previousFindings), [[]]);
+    // and the variant those findings were about, to see what the writer changed since
+    assert.deepEqual(reviewer.fast().map((c) => c.previousTest), [null, weak, wider]);
+    assert.deepEqual(reviewer.triage().map((c) => c.previousTest), [null]);
   });
 
   it('reviewer holds the same major finding a second time: deadlock; mutants are measured before stopping', async () => {
@@ -95,6 +98,45 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.equal(res.finalRun?.mutation?.survivors.length, 2);
   });
 
+  it('approval on the last round: the writer still gets a round for the mutants found after it', async () => {
+    const { callWriter } = stubWriter(file(weak), file(wider), file(better));
+    // two rounds allowed: a finding, then approval; mutation is measured only now and shows a hole
+    const reviewer = scriptedReviewer({ fast: [[finding('A')], []], triage: [[finding('M1')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3); // one round past the limit
+    assert.equal(res.finalTest, better);
+    assert.ok(!types(res).includes('escalate'));
+    assert.deepEqual(res.transcript.filter((e) => e.type === 'candidate_final').map((e) => e.survivors), [2, 1]);
+  });
+
+  it('a fix for the mutants that fails its own run still gets a round past the limit', async () => {
+    const { callWriter } = stubWriter(file(weak), file(failing), file(better));
+    // approved on the only allowed round; the first fix for the mutant does not pass, the second does
+    const reviewer = scriptedReviewer({ fast: [[]], triage: [[finding('M1')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 1);
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3); // two rounds past the limit
+    assert.equal(res.finalTest, better);
+    assert.deepEqual(res.transcript.filter((e) => e.type === 'run').map((e) => e.tests_pass), [true, false, true]);
+  });
+
+  it('the rounds past the limit are counted whatever they are spent on', async () => {
+    const { callWriter, calls } = stubWriter(file(weak), file(better));
+    // approved on the only allowed round; the reviewer does not accept the fix for the mutant, and one extra round is all there is
+    const reviewer = scriptedReviewer({ fast: [[], [finding('X')]], triage: [[finding('M1')]] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 1, 1);
+
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    assert.equal(res.rounds, 2);
+    assert.equal(calls.filter((c) => c.phase === 'code').length, 2); // the first test and the fix; no third request
+    assert.deepEqual(res.transcript.find((e) => e.type === 'escalate')?.open_findings, ['X']);
+    assert.equal(res.finalTest, better);
+  });
+
   it('a round with a failing test does not erase previous findings and does not count as a dispute', async () => {
     const { callWriter } = stubWriter(file(weak), file(failing), file(weak), file(better));
     // the same finding returns after a failed fix: a second attempt, not a second refusal in a row
@@ -104,6 +146,8 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.equal(res.outcome, 'accepted');
     assert.equal(res.rounds, 4);
     assert.deepEqual(reviewer.fast().map((c) => c.previousFindings?.map((f) => f.id)), [[], ['A'], ['A']]);
+    // the variant shown with them is the one the review looked at, not the one that failed in between
+    assert.deepEqual(reviewer.fast().map((c) => c.previousTest), [null, weak, weak]);
   });
 
   it('after approval the next review gets the approved variant and judges only the changes', async () => {
@@ -126,7 +170,7 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     const { callWriter } = stubWriter(file(weak), file(better));
     // test approved, mutant sent back to writer; reviewer did not accept the fix and rounds ran out
     const reviewer = scriptedReviewer({ fast: [[], [finding('X')]], triage: [[finding('M1')]] });
-    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2, 0); // no rounds past the limit: this is about what is returned on a stop
 
     assert.equal(res.outcome, 'escalated');
     assert.equal(reason(res), 'max_rounds');
@@ -139,7 +183,7 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
   it('stop after a mutant fix: the fix made the test weaker, so the earlier measured variant is returned', async () => {
     const { callWriter } = stubWriter(file(better), file(weak));
     const reviewer = scriptedReviewer({ fast: [[], [finding('X')]], triage: [[finding('M1')]] });
-    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2, 0); // no rounds past the limit: this is about what is returned on a stop
 
     assert.equal(res.outcome, 'escalated');
     assert.deepEqual(res.transcript.at(-2), { type: 'final_measure', round: 2, tests_pass: true, mutation_score: 66.67, mutants: 6, survivors: 2, kept: false });

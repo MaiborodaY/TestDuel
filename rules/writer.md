@@ -2,7 +2,7 @@
 
 These rules are the "constitution" for the GPT writer. The reviewer checks against the same points.
 
-1. **AAA structure.** Arrange → Act → Assert. One thing under test per `it()`.
+1. **AAA structure.** Arrange → Act → Assert. One behavior under test per `it()`.
 2. **Behavior, not implementation.** Test the public contract and output, not private functions or internal calls. No assertions on implementation details.
 3. **Meaningful assertions.** Specific values and errors, not `toBeDefined()`/`toBeTruthy()` on everything. A test must fail when the behavior breaks.
 4. **Case coverage.** Required: happy path; edge cases (`[]`, `null`/`undefined`, 0, boundaries, very large and very small values); error cases (`expect(() => ...).toThrow()`).

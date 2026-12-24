@@ -87,7 +87,7 @@ export function systemPrompt(rules: string): string {
   ].join('\n');
 }
 
-type ReviewerPromptArgs = Pick<CallReviewerOptions, 'phase' | 'target' | 'targetSource' | 'testCode' | 'runResult' | 'context' | 'suspectedDefects' | 'writerObjections' | 'previousFindings' | 'approved'>;
+type ReviewerPromptArgs = Pick<CallReviewerOptions, 'phase' | 'target' | 'targetSource' | 'testCode' | 'runResult' | 'context' | 'suspectedDefects' | 'writerObjections' | 'previousFindings' | 'previousTest' | 'approved'>;
 
 function defectsBlock(defects: SuspectedDefect[]): string[] {
   if (defects.length === 0) return [];
@@ -112,12 +112,15 @@ function objectionsBlock(objections: WriterObjection[]): string[] {
 }
 
 // Previous findings with their ids: by a repeated id the orchestrator tells a dispute (the finding still stands) from work (the findings are new).
-function previousBlock(previous: Finding[]): string[] {
+// The variant that review looked at shows what the writer changed since: in a repeat review a missing case blocks only
+// if it is an unfixed finding or the changes created it.
+function previousBlock(previous: Finding[], previousTest?: string | null): string[] {
   if (previous.length === 0) return [];
   return [
     'Findings of the previous review of this test (the writer responded to them and updated the test):',
     ...previous.map((f) => `- [${f.id}] (${f.severity}) ${f.issue}`),
     'If a finding is still not fixed, repeat it with the same id. Do not repeat fixed ones. Give new findings new ids.',
+    ...(previousTest ? [`The variant that review looked at:\n\`\`\`ts\n${previousTest}\n\`\`\``] : []),
     '',
   ];
 }
@@ -141,16 +144,34 @@ const CHANGE_REVIEW = [
   'Return verdict + findings (with evidence). phase="code_review".',
 ].join('\n');
 
+// A review of the whole test has to name every missing case it sees: each later round is paid for, and a reviewer that
+// finds one more in unchanged parts every round uses the rounds up before mutation is ever measured.
+const FIRST_REVIEW = [
+  'Review the test against the rules. Name every missing case you see in this review:',
+  'in a later review a case that is already missing now and that you did not name is minor at most.',
+  'Return verdict + findings (with evidence). phase="code_review".',
+].join('\n');
+
+const REPEAT_REVIEW = [
+  'Review the test against the rules. This is a repeat review: check that the previous findings are closed by checking behavior from the contract,',
+  'not by fitting the test to the implementation, and that the changes did not weaken earlier checks.',
+  'A missing case is blocker/major only if it is a previous finding that is still open or if the changes created it.',
+  'A case that was already missing in the variant of the previous review and that you did not name then is minor at most.',
+  'A defect in what the test does assert may be raised whenever you see it.',
+  'Return verdict + findings (with evidence). phase="code_review".',
+].join('\n');
+
 // The test is already approved without mutation data; what remains is to decide on the surviving mutants.
 const MUTANT_TRIAGE = [
-  'The test has already passed review without mutation data. Now decide only on the surviving mutants, one by one:',
+  'The test has already passed review without mutation data. Now decide only on the surviving mutants, for each of them:',
   '- a hole in the test (the mutant changes behavior that the contract defines, and the tests do not detect it): a major finding',
   '  saying which case to add, with the survived_mutant line in evidence;',
   '- the mutant is equivalent on valid inputs or concerns behavior outside the contract: minor/nit with the note "equivalent" or "out of contract".',
+  'Mutants that expose the same missing case make one finding, with the survived_mutant line of each of them in evidence.',
   'NoCoverage means code that no test executes. Do not repeat style findings. Return verdict + findings. phase="code_review".',
 ].join('\n');
 
-export function userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects = [], writerObjections = [], previousFindings = [], approved = null }: ReviewerPromptArgs): string {
+export function userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects = [], writerObjections = [], previousFindings = [], previousTest = null, approved = null }: ReviewerPromptArgs): string {
   if (phase === 'plan_review') {
     return [
       `TARGET: ${target}`,
@@ -175,9 +196,10 @@ export function userPrompt({ phase, target, targetSource, testCode, runResult, c
     '',
     ...defectsBlock(suspectedDefects),
     ...approvedBlock(approved),
-    ...previousBlock(previousFindings),
+    // after approval the comparison is with the approved variant, which is already shown above
+    ...previousBlock(previousFindings, approved ? null : previousTest),
     ...objectionsBlock(writerObjections),
-    runResult?.mutation?.survivors.length ? MUTANT_TRIAGE : approved ? CHANGE_REVIEW : 'Review the test against the rules. Return verdict + findings (with evidence). phase="code_review".',
+    runResult?.mutation?.survivors.length ? MUTANT_TRIAGE : approved ? CHANGE_REVIEW : previousFindings.length > 0 ? REPEAT_REVIEW : FIRST_REVIEW,
   ].join('\n');
 }
 
@@ -192,6 +214,7 @@ export async function callReviewer({
   suspectedDefects,
   writerObjections,
   previousFindings,
+  previousTest,
   approved,
   model = process.env.ANTHROPIC_REVIEWER_MODEL,
   maxTokens = 16000, // thinking counts towards this too; on the new models it is on by default
@@ -204,7 +227,7 @@ export async function callReviewer({
     model,
     max_tokens: maxTokens,
     system: systemPrompt(rules),
-    messages: [{ role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects, writerObjections, previousFindings, approved }) }],
+    messages: [{ role: 'user', content: userPrompt({ phase, target, targetSource, testCode, runResult, context, suspectedDefects, writerObjections, previousFindings, previousTest, approved }) }],
     output_config: { format: { type: 'json_schema', schema: REVIEWER_SCHEMA } },
   };
 

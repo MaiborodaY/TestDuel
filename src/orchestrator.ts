@@ -48,6 +48,8 @@ export interface RunTargetOptions {
   context?: TargetContext;
   config?: GatesConfig;
   maxRounds?: number;
+  // How many rounds past maxRounds the work on a test may take once the review has approved it (mutation is measured only then).
+  maxMutantRounds?: number;
   maxPlanRounds?: number;
   onEvent?: (e: OrchestratorEvent) => void;
 }
@@ -88,7 +90,7 @@ export async function runTarget(
   { callWriter, callReviewer }: OrchestratorDeps,
   {
     projectDir, target, writerRules, reviewerRules, context,
-    config = DEFAULT_GATES, maxRounds = 4, maxPlanRounds = 2, onEvent = () => {},
+    config = DEFAULT_GATES, maxRounds = 4, maxMutantRounds = 2, maxPlanRounds = 2, onEvent = () => {},
   }: RunTargetOptions,
 ): Promise<OrchestratorResult> {
   assertSandboxReady(); // before the first paid request
@@ -124,11 +126,13 @@ export async function runTarget(
   let bestGreen: Kept | null = null;
   let bestCand: Kept | null = null;                              // best variant with measured mutations
   let prevReview: Finding[] = [];                                // findings of the last review without mutant data
+  let prevTest: string | null = null;                            // the variant that review looked at
   let approved: ApprovedTest | null = null;                      // variant the review already approved, and what the writer is closing since
   let openMutants: number | null = null;                         // survivors at the previous candidate-final
   let objections: WriterObjection[] = [];
   let greenRcStreak = 0;
   let round = 0;
+  let extraMutantRounds = 0;                                     // rounds past maxRounds used after an approval
 
   // The writer's suspicions accumulate over all rounds; each gets this test's failure from the previous run.
   const noteDefects = (out: WriterOutput): WriterOutput => {
@@ -159,9 +163,16 @@ export async function runTarget(
   };
 
   // Next round: findings → writer. Returns a result if the rounds are over.
+  // Mutation is measured only after the review approves, so an approval on the last round would leave no round for what
+  // mutation then shows. Once a variant has been approved, the work on it may go past maxRounds, at most maxMutantRounds
+  // times, whatever those rounds are spent on (the fix for a mutant may itself fail a check). Before the first approval
+  // maxRounds is a hard limit.
   const nextRound = async (summary: string, findings: Finding[]): Promise<OrchestratorResult | null> => {
     round++;
-    if (round >= maxRounds) return escalate('max_rounds', round, findings.map((f) => f.id));
+    if (round >= maxRounds) {
+      if (!approved || extraMutantRounds >= maxMutantRounds) return escalate('max_rounds', round, findings.map((f) => f.id));
+      extraMutantRounds++;
+    }
     const verdict: ReviewerVerdict = { phase: 'code_review', verdict: 'request_changes', summary, findings };
     writerOut = noteDefects(await callWriter({ ...writer, phase: 'code', currentTest: file.content, verdict }));
     const replies = writerOut.response_to_findings ?? [];
@@ -173,9 +184,10 @@ export async function runTarget(
   };
 
   const review = async (testCode: string, runResult: RunResult): Promise<ReviewerVerdict> => {
-    // previous findings are only for a review without mutants: triage goes over the test that review already approved
+    // previous findings and the variant they were about are only for a review without mutants: triage goes over the test that review already approved
     const previousFindings = runResult.mutation ? [] : prevReview;
-    const v = validateVerdict(await callReviewer({ ...reviewer, phase: 'code_review', testCode, runResult, suspectedDefects: defects, writerObjections: objections, previousFindings, approved: runResult.mutation ? null : approved })).verdict;
+    const previousTest = previousFindings.length > 0 ? prevTest : null;
+    const v = validateVerdict(await callReviewer({ ...reviewer, phase: 'code_review', testCode, runResult, suspectedDefects: defects, writerObjections: objections, previousFindings, previousTest, approved: runResult.mutation ? null : approved })).verdict;
     log('review', { round, stage: runResult.stage, verdict: v.verdict, summary: v.summary, findings: v.findings.map((f) => ({ id: f.id, severity: f.severity, rule: f.rule, location: f.location, issue: f.issue })) });
     return v;
   };
@@ -264,7 +276,10 @@ export async function runTarget(
       greenRcStreak = 0;
     }
     // what the reviewer gets as "previous findings" next time; after a round without review the old ones remain
-    if (verdict) prevReview = verdict.verdict === 'request_changes' && !aboutMutants ? verdict.findings : [];
+    if (verdict) {
+      prevReview = verdict.verdict === 'request_changes' && !aboutMutants ? verdict.findings : [];
+      prevTest = prevReview.length > 0 ? test : null;
+    }
 
     // feedback to the writer
     const findings: Finding[] = [];

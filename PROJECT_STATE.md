@@ -3,7 +3,7 @@
 > **This is the development journal.** How to use the tool is in `README.md`; the full original spec is in `docs/testduel-spec.md`.
 > Here: what was done and why, what was verified and what was not. Read it in order after a break.
 >
-> Status (December 2026): the tool finds code without tests in a repository and writes the missing tests — for a file or for the changes on a branch (§4.2–4.5). With real models, one test for one file has been accepted (§4.6). After that run the whole repository, including the prompts to the models, was translated to English (§4.7), and the loop has not been run with real models since. No test it has written has yet gone through an ordinary review in a work repository; what comes next is in §6.
+> Status (December 2026): the tool finds code without tests in a repository and writes the missing tests — for a file or for the changes on a branch (§4.2–4.5). With real models there have been five runs on one file. Two tests were accepted: one in §4.6 and one in the latest run, the first after the fixes of §4.8. The run before it, the first after the whole repository including the prompts was translated to English (§4.7), stopped at the round limit one test case short. No test the tool has written has yet gone through an ordinary review in a work repository; what comes next is in §6.
 
 ---
 
@@ -31,7 +31,7 @@ Full details, schemas and rules are in `docs/testduel-spec.md`.
 - **Plan-first.** GPT first writes its intent → Claude reviews the plan → then the code. A cheap filter against a bad direction.
 - **Coverage as a delta on the target**, not global percentages. The real quality gate is mutation, not coverage.
 - **The mutation gate does NOT require 100%** (equivalent mutants cannot be killed); `enforcement: warning` → later `blocking`.
-- **Limits:** `max_rounds=4`, `max_plan_rounds=2`. Tie-breaker: a dispute about a fact is settled by the Stryker survivors already at hand; otherwise it escalates to a human.
+- **Limits:** `max_rounds=4`, `max_plan_rounds=2`; once the reviewer has approved a test, the work on it may go up to 2 rounds past `max_rounds` (§4.8). Tie-breaker: a dispute about a fact is settled by the Stryker survivors already at hand; otherwise it escalates to a human.
 - **Models come from config**, not hardcoded (versions change).
 - **The contract is the source of truth** (spec §7.1). A "real gap" = something the target's contract requires (JSDoc/types/requirements). Disputes: a dispute "about a fact" (is X covered?) is settled by the runner; a dispute "about intent" (should X be tested?) is settled by the contract, and if the contract is silent → a human. In the MVP the contract is read from `targetSource`. The contract of `clamp` = `min ≤ max`, NaN passthrough (in JSDoc).
 
@@ -213,7 +213,46 @@ The rule for this repository is English only, and until then the comments, messa
 
 **How it was checked.** Every TypeScript file was compared with its previous version token by token: the same code tokens on the same lines, with differences only in text that contained Russian. Test expectations of message text were aligned with the new wording, the negative ones were compared with the source by hand, and the tool's own tests pass (87 of 87). A separate line-by-line comparison of the whole translation with the Russian originals found five inaccuracies (one in this journal, one in the spec and three in code comments); they were corrected. It found none in the prompts, the rules or the test expectations.
 
-**Not verified.** The loop has not been run with real models since. The prompts and rules say the same things in another language, but models may respond to them differently, so the result of §4.6 does not carry over to the English prompts by itself. The trial in §6 will show.
+**Not verified.** The loop has not been run with real models since. The prompts and rules say the same things in another language, but models may respond to them differently, so the result of §4.6 does not carry over to the English prompts by itself. The trial in §6 will show. (The first run on the English prompts came the next day: §4.8.)
+
+### 4.8 First run on the English prompts, and the fixes after it (2026-12-24)
+
+The owner ran the loop on the same file of the pilot project with the same models as in §4.6. It is the fourth run on that file and the first after the translation (§4.7).
+
+- Outcome: `escalated` (`max_rounds`) after 4 rounds, between five and six minutes in all. The test passes, the types check, file coverage went from 41% to 100% of lines and branches, 58 of 60 mutants detected.
+- What was missing: one case (a dot at the end of the amount with zero precision), the same one that mutation testing pointed to in run 3. With that single case added by hand, the same test measured through `--draft` detects 60 of 60.
+- Cost, from the owner's usage page at the provider: about 6 US cents for this run (11 requests) and about 12 cents for the three runs of §4.6 together.
+
+**Why the rounds ran out.**
+1. The reviewer handed its findings out in portions: 3 in the first review, then 2, then 1. The three later ones concerned gaps that were already in the first variant, in parts the writer had not touched. Every review judged the whole test anew and did not see the previous variant.
+2. The round limit was shared. Mutation is measured only after the reviewer approves; the approval came on the fourth round, so no round was left for what mutation found.
+3. Not every demand was needed. Of the six findings before approval, an independent reading counted one clear hole, two defensible ones, two borderline ones and one that was not a hole (more falsy values where the code treats them all alike). About 8 of the 43 assertions in the final test repeat a class of input that another assertion already covers.
+
+**Was it the translation?** Not as far as reading can tell. The rules say the same in both languages; a comparison found three small shifts of wording, and two of them are fixed below. The same pattern had already appeared with the Russian prompts:
+
+| Run | Prompts | Loop | Outcome |
+|---|---|---|---|
+| 1 | Russian | before the fixes of §4.6 | `escalated`, 2 rounds |
+| 2 | Russian | fixes 1–4 | `escalated` (`max_rounds`), 4 rounds |
+| 3 | Russian | fixes 1–6 | **`accepted`**, 2 rounds |
+| 4 | English | fixes 1–6 | `escalated` (`max_rounds`), 4 rounds |
+| 5 | English | with the fixes of this section | **`accepted`**, 2 rounds |
+
+The first variants of runs 3 and 4 looked very different in size (30 tests against 16), but that was packaging: run 3 used `it.each` tables, whose rows Vitest counts one by one, and run 4 put several assertions into one test. The final files hold 34 and 43 assertions. The accepted test of run 3 has a gap of its own, which the reviewer of run 4 caught and no mutant points to: it never checks that an amount with a zero integer part, such as `0.5`, is accepted at positive precision.
+
+**What was changed.**
+1. **Rounds after the approval.** Once the reviewer has approved a variant, the work on it may go past the round limit by up to two rounds (`maxMutantRounds`, 2 by default), whatever those rounds are spent on: the fix for a mutant may itself fail a check. Before the first approval the limit is as hard as before, and `mutation_stalled` still stops a fix that removes no mutant. With ready drafts (`--draft`, `--drafts`) there are no extra rounds.
+2. **All missing cases in the first review.** The reviewer is told to name every missing case when it reviews the whole test. A repeat review receives the variant that the previous review looked at, and may raise `blocker`/`major` for a missing case only if it is a previous finding that is still open or the writer's changes created it; a case that was already missing and was not named is `minor` at most (reviewer rule 11). A defect in what the test already asserts may still be raised in any review. Until now a restriction of this kind applied only after an approval (item 5 of §4.6).
+3. **What a missing case is.** Reviewer rule 3 now says that a missing case is a hole only when no test exercises that class of input or that boundary. One more value of a class that a test already exercises is `minor` at most.
+4. **Two wordings from the translation.** Writer rule 1 said "one thing under test per `it()`", which can be read as one function per test; it now says "one behavior". Mutant triage said "one by one", and the reviewer wrote two findings for one missing case; it now says "for each of them", and that mutants exposing the same missing case make one finding.
+
+Found while doing item 2: the reviewer on OpenAI lists the fields of the request separately from the reviewer on Claude, so a field added to one did not reach the other. Each of them now has a test in which every part of the request carries its own mark.
+
+**Checks.** 97 tests in `npm test` (10 new). Thirteen negative controls: each fix was broken in turn, and the test written for it failed.
+
+**The run after the fixes (run 5, the same day).** The owner ran the same file again with the same models: `accepted` after 2 rounds and 7 requests, about four minutes, about 4 US cents. 38 new tests, file coverage 100%, 60 of 60 mutants. The first review approved the first variant and put the extra values it would have liked into one `minor` note. Mutation testing then left 3 mutants; the reviewer turned them into two findings, and the writer closed both in one round.
+
+**Not verified.** That run did not need a round past the limit, because the approval came on the first round: that fix is still covered only by the tool's own tests. Its first variant was also much fuller than in run 4 (38 tests against 16), so one run cannot tell how much of the result is the new rule and how much a lucky draft. Whether the reviewer follows rules 3 and 11 on harder files, and how often a run now ends in `accepted`, only further runs will show. The price of item 2: a missing case that the reviewer notices only in a later review no longer blocks the test; it is recorded as a `minor` finding.
 
 ## 5. Files in the project
 
@@ -261,11 +300,14 @@ The rule for this repository is English only, and until then the comments, messa
 
 Decided in December 2026: add no new features until the tool has been proven in practice.
 
-1. **A trial on a real pull request of a work repository.** Take one or two accepted tests and put them through the team's ordinary review. Based on the outcome, decide whether to develop the tool further or simplify it.
-2. **Delivering tests as pull requests.** At present the tests are put into `runs/`, and a human copies them manually. What is needed is a branch with the tests and a pull request, with large sets split into parts of a manageable size. Under discussion, not done.
-3. Reviewer on Claude (envisaged in the spec, not verified with a real key: for now both roles are on OpenAI).
-4. Cost accounting: tokens and money per file and per invocation.
-5. Running from CI; other languages (currently only TypeScript/JavaScript with Vitest); hooks and component events where the project has no DOM environment.
+1. **Runs on other, harder files,** to see the fixes of §4.8 under load: so far they have met one run that went smoothly.
+2. **A trial on a real pull request of a work repository.** Take one or two accepted tests and put them through the team's ordinary review. Based on the outcome, decide whether to develop the tool further or simplify it.
+3. **Delivering tests as pull requests.** At present the tests are put into `runs/`, and a human copies them manually. What is needed is a branch with the tests and a pull request, with large sets split into parts of a manageable size. Under discussion, not done.
+4. **Project knowledge as context for the models.** Today the models see the target file, the modules it imports, its existing tests and one sample test; they do not see what the project is for. To be added: the README and the documentation of the repository under test; in branch mode, the description of the pull request and of the issue it closes, which say most directly what the code is meant to do; later perhaps neighboring repositories, which is harder. How to read the pull request and the issue is open: the `gh` CLI or the GitHub API called by the tool itself, or an MCP connection to GitHub (the owner's idea). Asked for by the owner on 2026-12-24; not designed yet.
+5. **A run by a pull request link.** Today the repository under test has to be cloned and installed by hand, and the tool is pointed at the folder. With a link, the tool would fetch the code and the pull request itself through `gh`, under the person's own GitHub login, so that someone else needs only TestDuel, Docker, model keys and that login. Raised by the owner on 2026-12-24; not designed yet.
+6. Reviewer on Claude (envisaged in the spec, not verified with a real key: for now both roles are on OpenAI).
+7. Cost accounting: tokens and money per file and per invocation (the first figures, read off the provider's usage page, are in §4.8).
+8. Running from CI; other languages (currently only TypeScript/JavaScript with Vitest); hooks and component events where the project has no DOM environment.
 
 ---
 

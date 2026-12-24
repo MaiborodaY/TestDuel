@@ -30,9 +30,9 @@ function mutantReviewer({ convincedByObjections }: { convincedByObjections: bool
   return { callReviewer, calls };
 }
 
-const run = (callWriter: ReturnType<typeof stubWriter>['callWriter'], callReviewer: ReturnType<typeof mutantReviewer>['callReviewer']) => runTarget(
+const run = (callWriter: ReturnType<typeof stubWriter>['callWriter'], callReviewer: ReturnType<typeof mutantReviewer>['callReviewer'], limits: { maxRounds?: number; maxMutantRounds?: number } = {}) => runTarget(
   { callWriter, callReviewer },
-  { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '' },
+  { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', ...limits },
 );
 const reason = (res: Awaited<ReturnType<typeof run>>) => res.transcript.filter((e) => e.type === 'escalate').at(-1)?.reason;
 const survivorsPerCandidate = (res: Awaited<ReturnType<typeof run>>) => res.transcript.filter((e) => e.type === 'candidate_final').map((e) => e.survivors);
@@ -66,6 +66,38 @@ describe('surviving mutants in the loop', { concurrency: true }, () => {
     assert.equal(res.rounds, 3);
     assert.deepEqual(survivorsPerCandidate(res), [5, 2, 1]); // arithmetic, true, false, <=, >= → false, <= → <=
     assert.equal(res.finalTest, better);
+  });
+
+  it('approval on the last round leaves two more rounds for the mutants', async () => {
+    const { callWriter } = stubWriter(file(weakest), file(weak), file(better));
+    const res = await run(callWriter, mutantReviewer({ convincedByObjections: false }).callReviewer, { maxRounds: 1 });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3); // the only allowed round, then two for the mutants
+    assert.deepEqual(survivorsPerCandidate(res), [5, 2, 1]);
+    assert.equal(res.finalTest, better);
+  });
+
+  it('the extra mutant rounds are limited too: then a human decides, with the best measured variant', async () => {
+    const { callWriter, calls } = stubWriter(file(weakest), file(weak), file(better));
+    const res = await run(callWriter, mutantReviewer({ convincedByObjections: false }).callReviewer, { maxRounds: 1, maxMutantRounds: 1 });
+
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    assert.equal(res.rounds, 2);
+    assert.deepEqual(survivorsPerCandidate(res), [5, 2]); // fewer each time: it is the limit that stops the loop, not a stall
+    assert.equal(calls.filter((c) => c.phase === 'code').length, 2); // the first test and one fix; the third draft is never asked for
+    assert.equal(res.finalTest, weak);
+  });
+
+  it('with no rounds past the limit allowed, approval on the last round ends the loop', async () => {
+    const { callWriter, calls } = stubWriter(file(weakest), file(better));
+    const res = await run(callWriter, mutantReviewer({ convincedByObjections: false }).callReviewer, { maxRounds: 1, maxMutantRounds: 0 });
+
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    assert.equal(res.rounds, 1);
+    assert.equal(calls.filter((c) => c.phase === 'code').length, 1);
   });
 
   it('writer removed no mutant: escalation instead of a dispute, the measured variant is returned', async () => {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { callReviewer } from '../src/reviewer-claude.ts';
+import { markedReview, reviewMarks } from './helpers.ts';
 
 const verdict = { phase: 'code_review', verdict: 'approve', summary: 'ok', findings: [] };
 const reply = (stop_reason: string, content: unknown[]) => ({
@@ -42,6 +43,18 @@ test('request without forced tool use, the verdict is read after the thinking bl
   assert.equal(requests[0].tools, undefined);
   assert.equal(requests[0].output_config.format.type, 'json_schema');
   assert.ok(requests[0].max_tokens >= 16000);
+});
+
+test('everything the review prompt is built from reaches the request', async () => {
+  replies = [good, good];
+  await callReviewer(markedReview());
+  const sent = `${requests[0].system}\n${requests[0].messages[0].content}`;
+  for (const mark of reviewMarks) assert.ok(sent.includes(mark), `${mark} is missing from the request`);
+
+  // after approval the approved variant is sent in place of the previous one
+  await callReviewer({ ...markedReview(), approved: { test: 'APPROVED-MARK', findings: [] } });
+  assert.ok(requests[1].messages[0].content.includes('APPROVED-MARK'));
+  assert.ok(!requests[1].messages[0].content.includes('PREVIOUS-MARK'));
 });
 
 test('schema_enforcement_failed is retried once', async () => {

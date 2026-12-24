@@ -240,6 +240,7 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
   const result = await runTarget(models, {
     projectDir, target, context, writerRules, reviewerRules,
     maxRounds: drafts !== null ? drafts.length : values['max-rounds'] ? Number(values['max-rounds']) : undefined,
+    maxMutantRounds: drafts !== null ? 0 : undefined, // with ready drafts: exactly one round per draft
     onEvent: (e) => {
       if (drafts === null || !modelEvents.has(e.type)) printEvent(e);
       else if (e.type === 'review' && e.verdict === 'request_changes') console.log(`  undetected mutants (${(e.findings as unknown[]).length}) sent back for rework: the next draft is taken`);
