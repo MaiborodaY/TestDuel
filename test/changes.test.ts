@@ -181,6 +181,9 @@ test('files with unchecked changed lines go into work; the rest get a stated rea
   assert.deepEqual(limited.targets.map((t) => t.file), ['src/untested.ts']);
   assert.deepEqual(limited.skipped.filter((s) => /limit/.test(s.reason)).map((s) => s.file), ['src/half.ts', 'src/weak.ts']);
   assert.equal(limited.skipped.find((s) => s.file === 'src/weak.ts')?.reason, 'over the limit of 1 file(s) per run (--max-files)');
+  // and it is marked as needing tests, unlike the files left out because they need none or cannot be taken
+  assert.deepEqual(limited.skipped.filter((s) => s.needsTests).map((s) => s.file), ['src/half.ts', 'src/weak.ts']);
+  assert.deepEqual(plan.skipped.filter((s) => s.needsTests), []);
 
   // the file is named explicitly: only it is taken, even if it is a component
   assert.deepEqual(planChanges(report, { only: 'src/Button.tsx' }), {
@@ -253,6 +256,14 @@ test('overall branch summary: what happened to each file and what was left', () 
   assert.ok(text.includes('- `src/Button.tsx`: React component: `react-dom` is not installed, so a test has nothing to render it with'), text);
   assert.match(text, /## Tests changed in this branch\n\n- `src\/old\.test\.ts`/);
   assert.match(text, /Nothing was written to the repository\. The tests that passed are in `tests\/`/);
+
+  // a file whose loop broke off on an error is not "not started": requests to the models may have been made
+  const broken = renderChangeSummary(report, plan, [outcomes[0], { ...outcomes[1], status: 'failed', blockers: ['No usable verdict from the reviewer\n  at line 2'] }]);
+  assert.match(broken, /- Result: 1 accepted, 0 need a human, 0 not started, 1 failed during the run\n/);
+  assert.ok(broken.includes('| `src/ids.ts` | failed during the run | 0 of 2 |'), broken);
+  assert.match(broken, /## Failed during the run\n\nThe loop broke off on an error; requests to the models may have been made before it\.\n\n- `src\/ids\.ts`: No usable verdict from the reviewer\n/);
+  assert.doesNotMatch(broken, /## Not started/);
+  assert.doesNotMatch(text, /failed during the run/i);
 
   // dry run: only the plan, no promises
   const dry = renderChangeSummary(report, plan, outcomes.map((o) => ({ ...o, status: 'planned' as const, result: null })), { dryRun: true });

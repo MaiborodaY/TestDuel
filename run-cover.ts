@@ -19,7 +19,7 @@ import { analyzeGaps } from './src/gaps.ts';
 import type { GapReport } from './src/gaps.ts';
 import { buildContext, changeFor, gapFor, renderContext } from './src/context.ts';
 import type { TargetContext, TargetGap } from './src/context.ts';
-import { draftLimits, draftModels, renderCoverSummary, smokeProblems, smokeTest } from './src/cover.ts';
+import { draftLimits, draftModels, keptPasses, renderCoverSummary, smokeProblems, smokeTest } from './src/cover.ts';
 import type { Check } from './src/repo-checks.ts';
 import { printEvent } from './src/events.ts';
 import { SOURCE_RE, TEST_RE } from './src/files.ts';
@@ -28,8 +28,8 @@ import type { LineRange } from './src/git.ts';
 import { runTarget } from './src/orchestrator.ts';
 import type { OrchestratorResult } from './src/orchestrator.ts';
 import { planChanges, renderChangeSummary } from './src/pr.ts';
-import { renderCoverReport, renderIndexReport } from './src/report-html.ts';
-import type { ReportMeta } from './src/report-html.ts';
+import { renderCoverReport, renderIndexReport, reportHref } from './src/report-html.ts';
+import type { IndexData, ReportMeta } from './src/report-html.ts';
 import type { ChangeOutcome, ChangePlan, ChangeTarget } from './src/pr.ts';
 import { guidelinesFile, loadRules } from './src/rules.ts';
 import { detectUiSupport, uiNote } from './src/ui.ts';
@@ -244,7 +244,7 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
     : { callWriter, callReviewer: provider === 'openai' ? reviewerOpenAI : reviewerClaude };
   const result = await runTarget(models, {
     projectDir, target, context, writerRules, reviewerRules,
-    ...(drafts !== null ? draftLimits(drafts) : { maxRounds }), // with ready drafts: exactly one round per draft
+    ...(drafts !== null ? draftLimits(drafts) : { maxRounds }), // with ready drafts: at most one round per draft
     onEvent: (e) => {
       if (drafts === null || !modelEvents.has(e.type)) printEvent(e);
       else if (e.type === 'review' && e.verdict === 'request_changes') console.log(`  undetected mutants (${(e.findings as unknown[]).length}) sent back for rework: the next draft is taken`);
@@ -263,7 +263,7 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
 
   const accepted = result.outcome === 'accepted';
   console.log(drafts !== null
-    ? `\nRESULT: ${!accepted ? 'the test did NOT pass the checks' : result.finalRun?.mutation?.survivors.length ? 'the test passes, but some mutants were not detected (without models nobody can decide whether they matter)' : 'the test passed the checks'}.`
+    ? `\nRESULT: ${!accepted && keptPasses(result) ? 'no draft closed every mutant; the best one passes the checks and is the one kept' : !accepted ? 'the test did NOT pass the checks' : result.finalRun?.mutation?.survivors.length ? 'the test passes, but some mutants were not detected (without models nobody can decide whether they matter)' : 'the test passed the checks'}.`
     : `\nRESULT: ${result.outcome.toUpperCase()} after ${result.rounds} round(s).`);
   const final = result.finalRun;
   const after = final?.coverage?.changed;
@@ -296,7 +296,7 @@ if (!base) {
     console.log(`Test: ${path.join(outDir, result.testPath)}`);
     console.log(`It was not written to the repository. To take it: cp ${path.join(outDir, result.testPath)} ${path.join(projectDir, result.testPath)}`);
   } else if (result.finalTest !== null) {
-    console.log(`Last version of the test (not accepted): ${path.join(outDir, result.testPath)}`);
+    console.log(`The test kept from this run (not accepted): ${path.join(outDir, result.testPath)}`);
   }
   process.exit(run.status === 'accepted' ? 0 : 1);
 }
@@ -310,9 +310,9 @@ for (const [i, job] of jobs.entries()) {
   try {
     run = await coverFile(job, dir);
   } catch (e) {
-    // a tool or model failure on one file: record it and move on
+    // a tool or model failure on one file: record it and move on. Not "not started": the loop may have run paid rounds before it broke off
     console.error(`Failure on this file: ${(e as Error).message}`);
-    run = { status: 'blocked', blockers: [(e as Error).message], context: null, smoke: null, result: null };
+    run = { status: 'failed', blockers: [(e as Error).message], context: null, smoke: null, result: null };
   }
   const test = run.result?.finalTest ?? null;
   if (test !== null) save(path.join(run.status === 'accepted' ? 'tests' : 'not-accepted', run.result!.testPath), test);
@@ -324,11 +324,20 @@ for (const [i, job] of jobs.entries()) {
 save('gaps.json', JSON.stringify(report, null, 2));
 save('summary.md', renderChangeSummary(report, plan!, outcomes, { draft: withoutModels, dryRun, notes: [...notes] }));
 if (!dryRun) {
-  save('report.html', renderIndexReport(`${report.repo.name}, changes against ${base}`, outcomes.map((o) => ({
-    file: o.target.file, status: o.status, blockers: o.blockers, result: o.result,
-    href: o.result ? path.posix.join(...o.dir.split(path.sep), 'report.html') : null,
-    before: { covered: o.target.executable - o.target.missed, executable: o.target.executable },
-  })), { draft: withoutModels, notes: [...notes], generatedAt: new Date().toISOString() }));
+  // index.json holds what the index is built from besides the results of the files, so that `npm run report` can rebuild it
+  const index: IndexData = {
+    title: `${report.repo.name}, changes against ${base}`,
+    rows: outcomes.map((o) => ({
+      file: o.target.file, status: o.status, blockers: o.blockers, dir: o.result ? o.dir.split(path.sep).join('/') : null,
+      before: { covered: o.target.executable - o.target.missed, executable: o.target.executable },
+    })),
+    leftOut: plan!.skipped,
+    meta: { draft: withoutModels, notes: [...notes], generatedAt: new Date().toISOString() },
+  };
+  save('index.json', JSON.stringify(index, null, 2));
+  save('report.html', renderIndexReport(index.title, index.rows.map((row, i) => ({
+    file: row.file, status: row.status, blockers: row.blockers, result: outcomes[i].result, href: row.dir ? reportHref(row.dir) : null, before: row.before,
+  })), index.meta, index.leftOut));
 }
 
 const count = (status: ChangeOutcome['status']): number => outcomes.filter((o) => o.status === status).length;
@@ -339,10 +348,10 @@ if (jobs.length === 0) {
   console.log(`Dry run: files ready for work ${count('planned')} of ${jobs.length}, not started ${count('blocked')}. No models were called.`);
   console.log(`Not set in .env for a real run: ${missing.join(', ') || 'everything is set'}.`);
 } else {
-  console.log(`Total files ${jobs.length}: ${withoutModels ? 'passed the checks' : 'accepted'} ${count('accepted')}, ${withoutModels ? 'did not pass' : 'need a human'} ${count('not_accepted')}, not started ${count('blocked')}.`);
+  console.log(`Total files ${jobs.length}: ${withoutModels ? 'passed the checks' : 'accepted'} ${count('accepted')}, ${withoutModels ? 'did not pass' : 'need a human'} ${count('not_accepted')}, not started ${count('blocked')}${count('failed') > 0 ? `, failed during the run ${count('failed')}` : ''}.`);
   for (const o of outcomes) {
     const after = o.result?.finalRun?.coverage?.changed;
-    const label = { accepted: withoutModels ? 'passed the checks' : 'accepted', not_accepted: withoutModels ? 'did not pass' : 'needs a human', blocked: 'not started', planned: 'planned' }[o.status];
+    const label = { accepted: withoutModels ? 'passed the checks' : 'accepted', not_accepted: withoutModels ? 'did not pass' : 'needs a human', blocked: 'not started', failed: 'failed during the run', planned: 'planned' }[o.status];
     const lines = after ? `; changed lines: ${o.target.executable - o.target.missed} of ${o.target.executable} → ${after.covered} of ${after.executable}` : '';
     const mutants = detected(o.result?.finalRun);
     console.log(`  ${o.target.file}: ${label}${lines}${mutants ? `; mutants: ${mutants}` : ''}`);

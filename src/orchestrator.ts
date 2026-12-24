@@ -132,8 +132,11 @@ export async function runTarget(
   let prevTest: string | null = null;                            // the variant that review looked at
   let approved: ApprovedTest | null = null;                      // variant the review already approved, and what the writer is closing since
   let openMutants: number | null = null;                         // survivors at the previous candidate-final
-  let objections: WriterObjection[] = [];                        // findings the writer rejected, which no review has seen yet
-  let rejectedIds = new Set<string>();                           // their ids
+  // Findings the writer rejected, each waiting for the review that can answer it: a finding of the review without
+  // mutation data goes to the next such review, a finding that came after an approval (mutants, final gates) to the
+  // next mutant triage. Sent to the other one, an objection would sit next to an instruction it contradicts.
+  let objections: (WriterObjection & { toTriage: boolean })[] = [];
+  let rejectedIds = new Set<string>();                           // ids of the rejected findings of the last review without mutation data
   let round = 0;
   let extraMutantRounds = 0;                                     // rounds past maxRounds used after an approval
 
@@ -170,7 +173,7 @@ export async function runTarget(
   // mutation then shows. Once a variant has been approved, the work on it may go past maxRounds, at most maxMutantRounds
   // times, whatever those rounds are spent on (the fix for a mutant may itself fail a check). Before the first approval
   // maxRounds is a hard limit.
-  const nextRound = async (summary: string, findings: Finding[]): Promise<OrchestratorResult | null> => {
+  const nextRound = async (summary: string, findings: Finding[], afterApproval = false): Promise<OrchestratorResult | null> => {
     round++;
     if (round >= maxRounds) {
       if (!approved || extraMutantRounds >= maxMutantRounds) return escalate('max_rounds', round, findings.map((f) => f.id));
@@ -180,19 +183,24 @@ export async function runTarget(
     writerOut = noteDefects(await callWriter({ ...writer, phase: 'code', currentTest: file.content, verdict }));
     const replies = writerOut.response_to_findings ?? [];
     log('writer_reply', { round, replies: replies.map((r) => ({ id: r.finding_id, stance: r.stance })) });
-    // The reviewer will see rejected findings together with the writer's argument. They are kept until a review has
-    // seen them: a round whose run fails has no review, and the writer's replies in the next round are about that failure.
+    // The reviewer will see rejected findings together with the writer's argument. They are kept until the review they
+    // are meant for has seen them: a round whose run fails has no review, and the writer's replies in the next round
+    // are about that failure.
     const rejections = replies.filter((r) => r.stance === 'reject');
-    objections = [...objections, ...rejections.map((r) => ({ issue: findings.find((f) => f.id === r.finding_id)?.issue ?? r.finding_id, rationale: r.rationale }))];
-    rejectedIds = new Set([...rejectedIds, ...rejections.map((r) => r.finding_id)]);
+    objections = [...objections, ...rejections.map((r) => ({ issue: findings.find((f) => f.id === r.finding_id)?.issue ?? r.finding_id, rationale: r.rationale, toTriage: afterApproval }))];
+    if (!afterApproval) rejectedIds = new Set([...rejectedIds, ...rejections.map((r) => r.finding_id)]);
     return null;
   };
 
   const review = async (testCode: string, runResult: RunResult): Promise<ReviewerVerdict> => {
     // previous findings and the variant they were about are only for a review without mutants: triage goes over the test that review already approved
-    const previousFindings = runResult.mutation ? [] : prevReview;
+    const triage = Boolean(runResult.mutation);
+    const previousFindings = triage ? [] : prevReview;
     const previousTest = previousFindings.length > 0 ? prevTest : null;
-    const { verdict: v, ok } = validateVerdict(await callReviewer({ ...reviewer, phase: 'code_review', testCode, runResult, suspectedDefects: defects, writerObjections: objections, previousFindings, previousTest, approved: runResult.mutation ? null : approved }));
+    const writerObjections = objections.filter((o) => o.toTriage === triage).map(({ issue, rationale }) => ({ issue, rationale }));
+    // copies: the lists the loop goes on changing must not change under a reviewer that keeps what it was given
+    const { verdict: v, ok } = validateVerdict(await callReviewer({ ...reviewer, phase: 'code_review', testCode, runResult, suspectedDefects: [...defects], writerObjections, previousFindings, previousTest, approved: triage ? null : approved }));
+    objections = objections.filter((o) => o.toTriage !== triage); // this review has seen its own
     // corrected: the reviewer's verdict did not follow from the severities of its own findings, and the severities won
     log('review', { round, stage: runResult.stage, verdict: v.verdict, summary: v.summary, findings: v.findings.map((f) => ({ id: f.id, severity: f.severity, rule: f.rule, location: f.location, issue: f.issue })), ...(ok ? {} : { corrected: true }) });
     return v;
@@ -260,7 +268,8 @@ export async function runTarget(
           }
           openMutants = open;
           afterApproval = true;
-          approved = { test, findings: verdict.findings };
+          // what the writer is asked to close: an equivalent mutant is a note (rule 9), and nobody changes the test for it
+          approved = { test, findings: verdict.findings.filter((f) => f.severity === 'blocker' || f.severity === 'major') };
         } else {
           // final gates failed → findings (mutants/coverage) back to the writer. They are the orchestrator's, not the
           // reviewer's: the review approved this variant, so they are neither a dispute nor "the previous review".
@@ -281,10 +290,7 @@ export async function runTarget(
       const disputed = verdict.findings.some((f) => (f.severity === 'blocker' || f.severity === 'major') && before.has(f.id) && rejectedIds.has(f.id));
       if (disputed) return escalate('subjective_deadlock_gates_green', round + 1, verdict.findings.map((f) => f.id));
     }
-    if (reviewed) {
-      objections = [];
-      rejectedIds = new Set();
-    }
+    if (reviewed) rejectedIds = new Set(); // the review without mutation data has answered them
     // what the reviewer gets as "previous findings" next time; after a round without review the old ones remain
     if (verdict) {
       prevReview = verdict.verdict === 'request_changes' && !afterApproval ? verdict.findings : [];
@@ -295,7 +301,7 @@ export async function runTarget(
     const findings: Finding[] = [];
     if (verdict && verdict.verdict === 'request_changes') findings.push(...verdict.findings);
     if (!gate.passed) findings.push(...gateFindings(gate, run));
-    const stop = await nextRound(verdict?.summary ?? 'Objective gates not passed.', findings);
+    const stop = await nextRound(verdict?.summary ?? 'Objective gates not passed.', findings, afterApproval);
     if (stop) return stop;
   }
 }

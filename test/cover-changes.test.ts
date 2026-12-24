@@ -48,21 +48,64 @@ test('branch: a queue of changed files, a test for each, a failure on one does n
   assert.match(details, /- Mutation testing of the changed lines: score 100%/);
 
   // the same result as pages for a person: an index over the files and a report for each file that got a result
-  assert.match(log, /Report to open in a browser: .*report\.html/);
+  assert.ok(log.includes(`Report to open in a browser: ${path.join(out, 'report.html')}\n`), log);
+  assert.ok(log.includes(`Report to open in a browser: ${path.join(out, 'files/01-src-double/report.html')}\n`), log);
   const index = read('report.html');
+  assert.match(index, /Some files need a look<\/span> <span>3 files in this run\.<\/span>/);
   assert.match(index, /<td><code>src\/double\.ts<\/code><\/td><td><span class="chip good small">.*?Passed<\/span><\/td><td class="num">1<\/td>/);
   assert.ok(index.includes('<a href="files/01-src-double/report.html">report</a>'), index);
   assert.match(index, /Not started<\/span><span class="where">no draft for this file/);
   const page = read('files/01-src-double/report.html');
   assert.match(page, /<div class="label">Changed lines run<\/div><div class="value">3 of 3<\/div><div class="sub">was 0 of 3<\/div>/);
-  assert.equal(JSON.parse(read('files/01-src-double/result.json')).meta.draft, true);
+  // what the pages are built from besides the result is saved with it
+  const meta = JSON.parse(read('files/01-src-double/result.json')).meta;
+  // the baseline is the file as the check before the run leaves it: an empty test that imports the module runs its first line
+  assert.deepEqual({ ...meta, generatedAt: null }, { draft: true, notes: [], generatedAt: null, models: null, baseline: { line: 33.33, branch: 100, changed: { covered: 0, executable: 3 } } });
+  assert.ok(!Number.isNaN(Date.parse(meta.generatedAt)), meta.generatedAt);
+  const saved = JSON.parse(read('index.json'));
+  assert.deepEqual(saved.rows.map((row: { file: string; status: string; dir: string | null }) => [row.file, row.status, row.dir]),
+    [['src/double.ts', 'accepted', 'files/01-src-double'], ['src/ids.ts', 'blocked', null], ['src/math.ts', 'not_accepted', 'files/03-src-math']]);
+  assert.deepEqual(saved.leftOut, []);
 
-  // and the pages can be rebuilt later from what the run saved
+  // and the pages can be rebuilt later from what the run saved: the same pages, the file that was not started included
   fs.rmSync(path.join(out, 'files/01-src-double/report.html'));
+  fs.rmSync(path.join(out, 'report.html'));
   const rebuilt = spawnSync(path.join(root, 'node_modules/.bin/tsx'), ['run-report.ts', out], { cwd: root, encoding: 'utf8' });
   assert.equal(rebuilt.status, 0, rebuilt.stdout + rebuilt.stderr);
   assert.equal(read('files/01-src-double/report.html'), page);
-  assert.match(read('report.html'), /<a href="files\/01-src-double\/report\.html">report<\/a>/);
+  assert.equal(read('report.html'), index);
+});
+
+test('one file: the result folder holds the test, the summary and the page, and the repository is untouched', () => {
+  const draft = fixtureDir({ 'clamp.test.ts': "import { it, expect } from 'vitest';\nimport { clamp } from './math';\n\nit('keeps a value inside the range', () => {\n  expect(clamp(5, 0, 10)).toBe(5);\n});\n" });
+  const dir = gitProject();
+  const out = fixtureDir({});
+  const before = footprint(dir);
+
+  const res = cover('--repo', dir, '--target', 'src/math.ts', '--draft', path.join(draft, 'clamp.test.ts'), '--out', out);
+
+  assert.equal(footprint(dir), before, 'the repository is untouched');
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const read = (name: string): string => fs.readFileSync(path.join(out, name), 'utf8');
+  // the file's existing tests are there already, so the new one goes next to them
+  assert.equal(read('src/math.extra.test.ts'), fs.readFileSync(path.join(draft, 'clamp.test.ts'), 'utf8'));
+  assert.ok(res.stdout.includes(`Report to open in a browser: ${path.join(out, 'report.html')}\n`), res.stdout);
+  assert.match(res.stdout, /\nRESULT: the test pass(es, but some mutants were not detected|ed the checks)/);
+
+  const saved = JSON.parse(read('result.json'));
+  assert.equal(saved.outcome, 'accepted');
+  assert.equal(saved.meta.draft, true);
+  assert.equal(saved.meta.models, null);
+  // the target before the new test, as the existing tests leave it
+  assert.equal(typeof saved.meta.baseline.line, 'number');
+  assert.equal(typeof saved.meta.baseline.branch, 'number');
+  assert.equal(saved.meta.baseline.changed, null);
+
+  const page = read('report.html');
+  assert.match(page, /<h1><code>src\/math\.ts<\/code><\/h1>/);
+  assert.match(page, /Draft mode: the test was taken from a file; no model wrote or reviewed it\./);
+  assert.ok(page.includes(`<div class="label">Line coverage</div><div class="value">${saved.finalRun.coverage.target_line}%</div><div class="sub">was ${saved.meta.baseline.line}% before</div>`), page.slice(0, 3000));
+  assert.match(read('summary.md'), /^# TestDuel: tests for `src\/math\.ts`\n\n> Draft mode: /);
 });
 
 test('a round limit that is not a whole number above zero is refused at once', () => {

@@ -106,22 +106,24 @@ Everything goes to `runs/cover/…`; TestDuel writes nothing to the target repos
 | `report.html` | the same outcome as a page to open in a browser: the verdict, the numbers, the course of the loop round by round, what needs a look, and the test itself |
 | `summary.md` | the outcome as text: what was accepted and what was not, coverage and mutation numbers, undetected mutants, the reviewer's last findings and its notes that did not block the test |
 | `result.json` | the full record of a file's run; the two files above are made from it |
+| `index.json` | branch mode only: the list of files behind the top `report.html`, including those not started or left out |
 | `tests/` | accepted tests under the paths where they belong in the repository |
 | `not-accepted/` | tests the loop did not accept: a human looks at them |
 | `files/NN-…/` | for each file: the context for the models, the outcome and the full course of the loop; with `--dry-run`, the text of the first request |
 
 In single-file mode there are no `tests/` and `files/` folders: the test lies in the result folder under its own path. To take the accepted tests, copy them into the repository; TestDuel prints the exact command at the end of the run.
 
-In branch mode the top `report.html` is a table of the files with a link to each file's own report. The page is one file with no scripts and no network requests, so it can be opened straight from the disk. It holds the test and names from the repository under test: treat it like the code itself when you pass it on.
+In branch mode the top `report.html` is a table of the files with a link to each file's own report; it also lists the changed files the run left out, and does not call the run complete while some of them still need tests. A file is shown as not started when no model was called for it, and as failed during the run when the loop broke off on an error. The page is one file with no scripts and no network requests, so it can be opened straight from the disk. It holds the test and names from the repository under test: treat it like the code itself when you pass it on.
 
 ```bash
 npm run report -- runs/cover/<run folder>   # builds report.html again for a finished run; calls no models and runs nothing
+                                            # (a branch run made before index.json existed: only the pages of its files)
 ```
 
 A file ends in one of two ways:
 
 - **accepted**: the test passes, the reviewer approved it, mutations were measured.
-- **escalated**: the loop stopped because the rounds ran out or the models were deadlocked (the writer argued against a finding and the reviewer raised it again). The test and its numbers are saved, and the decision is up to a human.
+- **escalated**: the loop stopped and the decision is up to a human. It stops when the rounds run out, when the models are deadlocked (the writer argued against a finding and the reviewer raised it again), when a fix by the writer left no fewer undetected mutants, or when mutation testing produced no report. The best test it has and its numbers are saved.
 
 ## Rules for the models
 

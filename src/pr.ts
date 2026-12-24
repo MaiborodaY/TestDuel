@@ -16,7 +16,7 @@ export interface ChangeTarget {
 
 export interface ChangePlan {
   targets: ChangeTarget[];
-  skipped: { file: string; reason: string }[];
+  skipped: { file: string; reason: string; needsTests?: boolean }[]; // needsTests: left out only because of the limit of files per run
 }
 
 export interface PlanOptions {
@@ -54,14 +54,15 @@ export function planChanges(report: GapReport, { maxFiles = 5, only, ui = 'none'
 
   // first, what the tests do not reach in the changes at all
   targets.sort((a, b) => b.missed - a.missed || b.survivors - a.survivors || a.file.localeCompare(b.file));
-  for (const t of targets.splice(Math.max(0, maxFiles))) skipped.push({ file: t.file, reason: `over the limit of ${maxFiles} file(s) per run (--max-files)` });
+  for (const t of targets.splice(Math.max(0, maxFiles))) skipped.push({ file: t.file, reason: `over the limit of ${maxFiles} file(s) per run (--max-files)`, needsTests: true });
   return { targets, skipped };
 }
 
 export interface ChangeOutcome {
   target: ChangeTarget;
-  status: 'accepted' | 'not_accepted' | 'blocked' | 'planned'; // planned — dry run, never reached the models
-  blockers: string[];             // why it was not started (blocked)
+  // blocked — never reached the models; failed — the loop broke off on an error after it had started; planned — dry run
+  status: 'accepted' | 'not_accepted' | 'blocked' | 'failed' | 'planned';
+  blockers: string[];             // why it was not started (blocked) or what broke it off (failed)
   testPath: string | null;
   result: OrchestratorResult | null;
   dir: string;                    // directory with per-file details, relative to the overall summary
@@ -77,6 +78,7 @@ function mutantsCell(o: ChangeOutcome): string {
 function outcomeCell(o: ChangeOutcome, draft: boolean): string {
   if (o.status === 'accepted') return o.result?.finalRun?.mutation?.survivors.length && draft ? 'passed, mutants left' : draft ? 'passed' : 'accepted';
   if (o.status === 'blocked') return 'not started';
+  if (o.status === 'failed') return 'failed during the run';
   if (o.status === 'planned') return 'planned';
   const reason = (o.result?.transcript.filter((e) => e.type === 'escalate').at(-1) as { reason?: string } | undefined)?.reason;
   return draft ? 'not accepted' : `needs a human (\`${reason ?? 'escalated'}\`)`;
@@ -96,7 +98,7 @@ export function renderChangeSummary(report: GapReport, plan: ChangePlan, outcome
   out.push(`- Changed: ${changed.source.length} source file(s), ${changed.tests.length} test file(s), ${changed.other} other`);
   out.push(`- Files that need tests: ${plan.targets.length}; left out: ${plan.skipped.length} (reasons below)`);
   if (!dryRun && outcomes.length > 0) {
-    out.push(`- Result: ${count('accepted')} ${draft ? 'passed' : 'accepted'}, ${count('not_accepted')} ${draft ? 'not accepted' : 'need a human'}, ${count('blocked')} not started`);
+    out.push(`- Result: ${count('accepted')} ${draft ? 'passed' : 'accepted'}, ${count('not_accepted')} ${draft ? 'not accepted' : 'need a human'}, ${count('blocked')} not started${count('failed') > 0 ? `, ${count('failed')} failed during the run` : ''}`);
   }
   for (const note of notes) out.push(`- ${note}`);
   if (report.mutation && report.mutation.status !== 'ok') out.push(`- Mutation testing of the existing tests did not complete (${report.mutation.status}), so weak tests on changed lines may be missing from this list`);
@@ -124,6 +126,13 @@ export function renderChangeSummary(report: GapReport, plan: ChangePlan, outcome
   if (blocked.length > 0) {
     out.push('## Not started', '');
     for (const o of blocked) out.push(`- \`${o.target.file}\`: ${o.blockers.map((b) => b.split('\n')[0]).join('; ')}`);
+    out.push('');
+  }
+
+  const failed = outcomes.filter((o) => o.status === 'failed');
+  if (failed.length > 0) {
+    out.push('## Failed during the run', '', 'The loop broke off on an error; requests to the models may have been made before it.', '');
+    for (const o of failed) out.push(`- \`${o.target.file}\`: ${o.blockers.map((b) => b.split('\n')[0]).join('; ')}`);
     out.push('');
   }
 

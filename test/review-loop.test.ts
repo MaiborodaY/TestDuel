@@ -137,6 +137,26 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.deepEqual(reviewer.fast().map((c) => c.writerObjections?.map((o) => o.issue)), [[], ['issue A'], []]);
   });
 
+  it('an objection goes to the review that can answer it: about a missing case to the review, about a mutant to the triage', async () => {
+    const defect = { title: 'fee is zero for one cent', test_name: 'charges at least one cent', contract: 'never zero', observed: 'zero', test_code: 'it()' };
+    const { callWriter, calls } = stubWriter(file(weak), { ...file(wider), replies: [reject('A')] }, { ...file(better), replies: [reject('M1'), accept('E')], suspected_defects: [defect] });
+    // review: A, then approvals; triage: a hole and an equivalent mutant, then an approval
+    const reviewer = scriptedReviewer({ fast: [[finding('A')], []], triage: [[finding('M1'), finding('E', 'minor')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3);
+    const issues = (list: CallReviewerOptions[]) => list.map((c) => c.writerObjections?.map((o) => o.issue));
+    // the triage is told to decide only on the mutants: an argument about a finding of the review has no place next to that
+    assert.deepEqual(issues(reviewer.fast()), [[], ['issue A'], []]);
+    assert.deepEqual(issues(reviewer.triage()), [[], ['issue M1']]);
+    // the writer gets every finding of the triage, and the next review is told only what the writer was asked to close
+    assert.deepEqual(calls.filter((c) => c.phase === 'code')[2].verdict?.findings.map((f) => f.id), ['M1', 'E']);
+    assert.deepEqual(reviewer.fast()[2].approved?.findings.map((f) => f.id), ['M1']);
+    // what a reviewer was given does not change after the call: the defect reported in round 3 is not in the earlier requests
+    assert.deepEqual(reviewer.calls.filter((c) => c.phase === 'code_review').map((c) => c.suspectedDefects?.length), [0, 0, 0, 1, 1]);
+  });
+
   it('a review that asks for changes with only minor findings counts as an approval: the notes stay for the human', async () => {
     const { callWriter, calls } = stubWriter(file(better));
     // the scripted reviewer says request_changes whenever it has a finding, as a model may

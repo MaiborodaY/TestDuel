@@ -33,7 +33,7 @@ const verdict = await callReviewer({ phase: 'code_review', target, targetSource,
 const checked = validateVerdict(verdict);
 
 console.log('VERDICT:', JSON.stringify(checked.verdict, null, 2));
-if (!checked.ok) console.log('\n⚠ The model broke an invariant — the orchestrator reinterpreted it as request_changes.');
+if (!checked.ok) console.log(`\n⚠ The verdict did not follow from the severities of its findings — the orchestrator reinterpreted it as ${checked.verdict.verdict}.`);
 
 fs.writeFileSync(path.join(runsDir, 'm4-verdict.json'), JSON.stringify(checked.verdict, null, 2));
 console.log('\nSaved → runs/m4-verdict.json');

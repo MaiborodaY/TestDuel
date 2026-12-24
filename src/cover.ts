@@ -58,7 +58,7 @@ export function draftModels(testPath: string, drafts: string[]): OrchestratorDep
   };
 }
 
-// Limits of the model-free loop: exactly one round per draft. A draft that leaves mutants counts as approved, so
+// Limits of the model-free loop: at most one round per draft (the loop also stops when a draft closes no more mutants than the one before). A draft that leaves mutants counts as approved, so
 // without the second limit the rounds past maxRounds would run the last draft again and again.
 export const draftLimits = (drafts: string[]): { maxRounds: number; maxMutantRounds: number } => ({ maxRounds: drafts.length, maxMutantRounds: 0 });
 
@@ -68,25 +68,43 @@ const fence = (code: string): string[] => ['```ts', code.trim(), '```', ''];
 // result. The two differ when the loop stops and returns something other than its last attempt: an earlier variant, or
 // the same text run again. The numbers a person reads are the result's, so the checks next to them must be too.
 // (The default gates are used: the transcript does not say which variant an event belongs to, and `cover` sets no others.)
-export function failedChecks(r: OrchestratorResult): { result: string[]; lastAttempt: string[] } {
-  const result = r.finalRun ? evaluateGates({ runResult: r.finalRun, testContent: r.finalTest ?? '' }).blocking_failures : [];
-  const attempt = r.transcript.filter((e) => e.type === 'run' || e.type === 'candidate_final').at(-1) as { blocking_failures?: string[] } | undefined;
-  const lastAttempt = r.outcome === 'accepted' ? [] : (attempt?.blocking_failures ?? []).filter((name) => !result.includes(name));
-  return { result, lastAttempt };
+// inFinalRun: the result is shown with its fast run, but the same text then failed its final run (the one with mutation).
+// A stopped run returns such a result when the last variant passed the fast run, failed the final one, and no earlier
+// variant was measured: its final-run failures are the result's own, not those of "another round".
+export function failedChecks(r: OrchestratorResult): { result: string[]; lastAttempt: string[]; inFinalRun: boolean } {
+  const own = r.finalRun ? evaluateGates({ runResult: r.finalRun, testContent: r.finalTest ?? '' }).blocking_failures : [];
+  const attempt = r.transcript.filter((e) => e.type === 'run' || e.type === 'candidate_final').at(-1) as { type: string; blocking_failures?: string[] } | undefined;
+  const failed = r.outcome === 'accepted' ? [] : (attempt?.blocking_failures ?? []).filter((name) => !own.includes(name));
+  const inFinalRun = failed.length > 0 && attempt?.type === 'candidate_final' && r.finalRun?.stage === 'fast';
+  return inFinalRun ? { result: [...own, ...failed], lastAttempt: [], inFinalRun } : { result: own, lastAttempt: failed, inFinalRun };
 }
 
+// An acceptance rests on the last review of each stage. Was one of them an approval only because its findings are all
+// minor (the reviewer itself had asked for changes)? Then "the reviewer approved" would not be what happened.
+export function approvalCorrected(r: OrchestratorResult): boolean {
+  const reviews = r.transcript.filter((e) => e.type === 'review') as unknown as { stage?: string; corrected?: boolean }[];
+  return ['fast', 'candidate_final'].some((stage) => reviews.filter((e) => e.stage === stage).at(-1)?.corrected === true);
+}
+
+// Does the variant a stopped run returns pass the objective checks itself? In draft mode a run also stops when a draft
+// passed and a later one did not do better, so "stopped" and "did not pass" are two different things there.
+export const keptPasses = (r: OrchestratorResult): boolean => Boolean(r.finalRun) && r.finalTest !== null && failedChecks(r).result.length === 0;
+
 type LoggedFinding = Pick<Finding, 'id' | 'severity' | 'rule' | 'location' | 'issue'>;
-interface LoggedReview { verdict: string; summary: string; findings: LoggedFinding[] }
+interface LoggedReview { verdict: string; summary: string; findings: LoggedFinding[]; corrected?: boolean }
 
 // Notes of the reviews that approved the test, other than the last review. An approving review sends nothing back to
 // the writer, so nobody acted on its notes, and a later round would hide them from the person who reads the result.
 export function approvalNotes(r: OrchestratorResult): LoggedFinding[] {
   const reviews = r.transcript.filter((e) => e.type === 'review') as unknown as LoggedReview[];
+  // An id alone does not say that two notes are the same: a review that was not shown the earlier findings (the mutant
+  // triage, the review after it) numbers its own from the start. The same note is the same id with the same text.
+  const key = (f: LoggedFinding): string => `${f.id}\n${f.issue}`;
   const notes = new Map<string, LoggedFinding>();
   for (const review of reviews.slice(0, -1)) {
-    if (review.verdict === 'approve') for (const f of review.findings ?? []) notes.set(f.id, f);
+    if (review.verdict === 'approve') for (const f of review.findings ?? []) notes.set(key(f), f);
   }
-  for (const f of reviews.at(-1)?.findings ?? []) notes.delete(f.id); // the last review repeats it: it is shown there
+  for (const f of reviews.at(-1)?.findings ?? []) notes.delete(key(f)); // the last review repeats it: it is shown there
   return [...notes.values()];
 }
 
@@ -100,17 +118,19 @@ export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes
   if (draft) out.push('> Draft mode: the test was taken from a file (one file per round); no model wrote or reviewed it. The test run, coverage and mutation results are real.', '');
   if (r.outcome === 'accepted') {
     const unnoticed = run?.mutation?.survivors.length ?? 0;
-    if (!draft) out.push(`- Outcome: **accepted** (the tests pass, the reviewer approved${unnoticed > 0 ? ' and judged the remaining mutants harmless' : ''}, mutation testing ran)`);
+    if (!draft && approvalCorrected(r)) out.push('- Outcome: **accepted** (the tests pass and mutation testing ran; the reviewer asked for changes with minor findings only, which counts as an approval: they are listed below as notes)');
+    else if (!draft) out.push(`- Outcome: **accepted** (the tests pass, the reviewer approved${unnoticed > 0 ? ' and judged the remaining mutants harmless' : ''}, mutation testing ran)`);
     else if (unnoticed === 0) out.push('- Outcome: **passed** (the tests pass twice in a row, every mutant was noticed)');
     else out.push(`- Outcome: **passed, but ${unnoticed} mutant(s) went unnoticed** (in draft mode nobody judges whether they matter; see the list below)`);
   } else {
-    out.push(draft
-      ? '- Outcome: **not accepted**: the draft did not pass the checks'
-      : `- Outcome: **escalated** (\`${last<{ reason: string }>('escalate')?.reason}\`): a human has to decide`);
+    const unnoticed = run?.mutation?.survivors.length ?? 0;
+    out.push(!draft ? `- Outcome: **escalated** (\`${last<{ reason: string }>('escalate')?.reason}\`): a human has to decide`
+      : !keptPasses(r) ? '- Outcome: **not accepted**: no draft passed the checks'
+        : `- Outcome: **passed${unnoticed > 0 ? `, but ${unnoticed} mutant(s) went unnoticed` : ''}**; the draft shown is the best of those run, and no other closed more mutants (in draft mode nobody judges whether they matter)`);
   }
   const checks = failedChecks(r);
   const names = (list: string[]): string => list.map((c) => `\`${c}\``).join(', ');
-  if (checks.result.length > 0) out.push(`- Checks that failed: ${names(checks.result)}`);
+  if (checks.result.length > 0) out.push(`- Checks that failed: ${names(checks.result)}${checks.inFinalRun ? ' (in the final run of this test; the numbers below are from its earlier run, which passed)' : ''}`);
   if (checks.lastAttempt.length > 0) out.push(`- Checks that failed in the last attempt: ${names(checks.lastAttempt)}; the result shown here is from another round or run, and passes them`);
   if (!draft || r.rounds > 1) out.push(`- Rounds: ${r.rounds}`);
   out.push(`- New test file: \`${r.testPath}\`${r.finalTest === null ? ' (nothing usable was produced)' : ''}`);
@@ -163,13 +183,15 @@ export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes
 
   const review = last<LoggedReview>('review');
   if (review && !draft) {
-    out.push('## Last review', '', `Verdict: ${review.verdict}. ${review.summary}`, '');
+    // the verdict follows from the severities of the findings; when the reviewer's own verdict did not, it was corrected
+    const corrected = !review.corrected ? '' : review.verdict === 'approve' ? ' (the reviewer asked for changes, but every finding is minor: counted as an approval)' : ' (the reviewer approved, but with a blocker or major finding: counted as a request for changes)';
+    out.push('## Last review', '', `Verdict: ${review.verdict}${corrected}. ${review.summary}`, '');
     for (const f of review.findings) out.push(`- ${f.id} (${f.severity}, ${f.rule}) at ${f.location}: ${f.issue}`);
     if (review.findings.length > 0) out.push('');
   }
   const earlier = draft ? [] : approvalNotes(r);
   if (earlier.length > 0) {
-    out.push('## Reviewer notes that did not block', '', 'An earlier review approved the test with these notes. The writer was not asked to act on them.', '');
+    out.push('## Reviewer notes that did not block', '', 'An earlier review approved the test with these notes, so that review did not send them back to the writer.', '');
     for (const f of earlier) out.push(`- ${f.id} (${f.severity}, ${f.rule}) at ${f.location}: ${f.issue}`);
     out.push('');
   }

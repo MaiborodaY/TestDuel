@@ -1,7 +1,7 @@
 // TestDuel — the result of a run as one HTML page for a person: the outcome, the numbers, the course of the loop and
 // what needs a look. The page is self-contained: no scripts, no network, styles inline.
 // Everything that comes from the models, the repository or the run is escaped: a test, a finding or a mutant can hold any text.
-import { approvalNotes, failedChecks } from './cover.ts';
+import { approvalCorrected, approvalNotes, failedChecks, keptPasses } from './cover.ts';
 import { describeChecks, describeProblems } from './repo-checks.ts';
 import type { OrchestratorResult } from './orchestrator.ts';
 import type { RunResult } from './types.ts';
@@ -17,12 +17,27 @@ export interface ReportMeta {
 
 export interface IndexRow {
   file: string;
-  status: 'accepted' | 'not_accepted' | 'blocked' | 'planned';
+  status: 'accepted' | 'not_accepted' | 'blocked' | 'failed' | 'planned';
   blockers: string[];
   result: OrchestratorResult | null;
   href: string | null; // the file's own report, relative to the index
   before?: { covered: number; executable: number } | null; // changed lines run by the existing tests
 }
+
+// A changed file the run did not take. needsTests: it lacks tests like the others and was left out only by the limit of files per run.
+export interface LeftOut { file: string; reason: string; needsTests?: boolean }
+
+// What the index of a branch run is built from, apart from the results of the files. It is saved next to the index as
+// index.json: the files without a result of their own (not started, failed, left out) are recorded nowhere else.
+export interface IndexData {
+  title: string;
+  rows: { file: string; status: IndexRow['status']; blockers: string[]; dir: string | null; before: IndexRow['before'] }[];
+  leftOut: LeftOut[];
+  meta: ReportMeta;
+}
+
+// The link from the index to a file's report. A directory name may hold characters that mean something in a URL (#, ?, %).
+export const reportHref = (dir: string): string => [...dir.split(/[\\/]/), 'report.html'].map(encodeURIComponent).join('/');
 
 type Tone = 'good' | 'warn' | 'serious' | 'bad' | 'info' | 'mute';
 interface Note { id: string; severity: string; rule: string; location: string; issue: string }
@@ -57,13 +72,22 @@ function mutants(run: RunResult | null | undefined): { detected: number; total: 
 function outcome(r: OrchestratorResult, draft: boolean): { tone: Tone; label: string; text: string } {
   const unnoticed = r.finalRun?.mutation?.survivors.length ?? 0;
   if (r.outcome === 'accepted') {
+    if (!draft && approvalCorrected(r)) return { tone: 'good', label: 'Accepted', text: 'The tests pass and mutation testing ran. The reviewer asked for changes, but with minor findings only: that counts as an approval, and the findings are below as notes.' };
     if (!draft) return { tone: 'good', label: 'Accepted', text: `The tests pass, the reviewer approved${unnoticed > 0 ? ' and judged the remaining mutants harmless' : ''}, and mutation testing ran.` };
     if (unnoticed === 0) return { tone: 'good', label: 'Passed the checks', text: 'The tests pass twice in a row and every mutant was noticed.' };
     return { tone: 'warn', label: 'Passed, mutants left', text: `The tests pass, but ${plural(unnoticed, 'mutant')} went unnoticed. In draft mode nobody judges whether they matter.` };
   }
-  if (draft) return { tone: 'bad', label: 'Did not pass the checks', text: 'The draft did not pass the checks.' };
+  if (draft) {
+    // with several drafts the loop goes on to the next one while mutants are left, and returns the best of those it ran
+    if (!keptPasses(r)) return { tone: 'bad', label: 'Did not pass the checks', text: 'No draft passed the checks.' };
+    return unnoticed > 0
+      ? { tone: 'warn', label: 'Passed, mutants left', text: `The draft shown passes the checks, but ${plural(unnoticed, 'mutant')} went unnoticed and no other draft closed more. In draft mode nobody judges whether they matter.` }
+      : { tone: 'warn', label: 'Passed the checks', text: 'The draft shown passes the checks; another draft of this run did not.' };
+  }
   const reason = String(lastOf(r, 'escalate')?.reason ?? '');
-  return { tone: 'warn', label: 'Needs a human decision', text: `${REASONS[reason] ?? `The loop stopped (${reason || 'no reason recorded'}).`} The last version of the test and its numbers are below.` };
+  // what a stopped run returns is the best variant it has, which is not always the last one it tried
+  const kept = r.finalTest === null ? 'No usable test was produced.' : 'The test kept from this run and its numbers are below.';
+  return { tone: 'warn', label: 'Needs a human decision', text: `${REASONS[reason] ?? `The loop stopped (${reason || 'no reason recorded'}).`} ${kept}` };
 }
 
 function tile(label: string, value: string, sub: string, ratio: number | null = null): string {
@@ -86,8 +110,9 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
   };
   const step = (tone: Tone, label: string, text = '', more = ''): string => `<li>${chip(tone, label, ' small')}${text ? ` <span class="text">${e(text)}</span>` : ''}${more}</li>`;
 
-  for (const ev of r.transcript) {
+  for (const [i, ev] of r.transcript.entries()) {
     const x = ev as Loose;
+    const later = (type: string): boolean => r.transcript.slice(i + 1).some((y) => y.type === type);
     const inRound = (): string[] => group(`Round ${(typeof x.round === 'number' ? x.round : 0) + 1}`);
     switch (ev.type) {
       case 'plan_review':
@@ -100,7 +125,12 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
         const total = x.tests?.total;
         const failed = (x.blocking_failures ?? []).length > 0 ? ` Checks that failed: ${x.blocking_failures.join(', ')}.` : '';
         const failures = (x.failures ?? []).slice(0, 3).map((f: Loose) => `<div class="fail"><code>${e(f.test)}</code> ${e(String(f.message ?? '').split('\n')[0])}</div>`).join('');
-        if (!x.tests_pass) inRound().push(step('bad', 'Tests failed', `${total === undefined ? 'The run produced no test results.' : `${x.tests.failed} of ${total} failed.`}${failed}`, failures));
+        // a run also fails with no failed test: a test file that does not load, no test found, or two runs that differ
+        const count = total === undefined ? 'The run produced no test results.'
+          : x.tests.failed > 0 ? `${x.tests.failed} of ${total} failed.`
+            : x.flaky ? 'Two runs of the same tests gave different results.'
+              : 'The run failed without a failed test: a test file did not load, or no test was found.';
+        if (!x.tests_pass) inRound().push(step('bad', 'Tests failed', `${count}${failed}`, failures));
         else if (!x.gate_passed) inRound().push(step('warn', 'Checks failed', `${total ?? '?'} tests pass.${failed}`));
         else inRound().push(step('good', 'Tests passed', `${plural(Number(total ?? 0), 'test')}${x.flaky ? ', but two runs gave different results' : ''}`));
         break;
@@ -108,14 +138,14 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
       case 'review': {
         const measured = x.stage === 'candidate_final';
         if (draft) {
-          if (x.verdict === 'request_changes') inRound().push(step('info', 'Undetected mutants sent back', 'the next draft is taken'));
+          if (x.verdict === 'request_changes') inRound().push(step('info', 'Undetected mutants left', later('run') ? 'the next draft is taken' : 'no further draft was run'));
           break;
         }
         // the verdict follows from the severities of the findings; when the reviewer's own verdict did not, it was corrected
         const corrected = !x.corrected ? '' : x.verdict === 'approve' ? ' (The reviewer asked for changes, but every finding is minor: counted as an approval.)' : ' (The reviewer approved, but with a blocker or major finding: counted as a request for changes.)';
         const notes = noteList(x.findings ?? []);
         const text = `${x.summary ?? ''}${corrected}`;
-        if (measured) inRound().push(x.verdict === 'approve' ? step('good', 'Mutants judged harmless', text, notes) : step('serious', 'Mutants: holes to close', text, notes));
+        if (measured) inRound().push(x.verdict === 'approve' ? step('good', x.corrected ? 'Mutants: minor findings only' : 'Mutants judged harmless', text, notes) : step('serious', 'Mutants: holes to close', text, notes));
         else inRound().push(x.verdict === 'approve' ? step('good', 'Review: approved', text, notes) : step('serious', 'Review: changes requested', text, notes));
         break;
       }
@@ -125,7 +155,7 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
         if (total === null || total === undefined) inRound().push(step('warn', 'Mutation testing', 'produced no report'));
         else if (total === 0) inRound().push(step('mute', 'Mutation testing', 'no mutants were generated here'));
         else inRound().push(step(left === 0 ? 'good' : 'info', 'Mutation testing', left === 0 ? `all ${total} mutants detected` : `${total - left} of ${total} mutants detected, ${left} not`));
-        if ((x.blocking_failures ?? []).length > 0) inRound().push(step('bad', 'Final checks failed', `${x.blocking_failures.join(', ')}: sent back to the writer`));
+        if ((x.blocking_failures ?? []).length > 0) inRound().push(step('bad', 'Final checks failed', `${x.blocking_failures.join(', ')}${later('writer_reply') ? ': sent back to the writer' : ''}`));
         break;
       }
       case 'writer_reply': {
@@ -148,7 +178,7 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
         break;
       case 'escalate':
         group('Result').push(draft
-          ? step('bad', 'Not accepted', 'no draft passed the checks')
+          ? (keptPasses(r) ? step('warn', 'Stopped', 'no draft closed every mutant; the best one is shown') : step('bad', 'Not accepted', 'no draft passed the checks'))
           : step('warn', 'Stopped for a human', `${REASONS[x.reason] ?? String(x.reason ?? '')}${(x.open_findings ?? []).length > 0 ? ` Open: ${x.open_findings.join(', ')}.` : ''}`));
         break;
       case 'consensus':
@@ -162,7 +192,7 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
 }
 
 const section = (id: string, title: string, body: string): string => `<section class="card" id="${id}"><h2>${e(title)}</h2>${body}</section>`;
-const code = (text: string): string => `<pre><code>${e(text.replace(/\s+$/, ''))}</code></pre>`;
+const code = (text: string): string => `<pre><code>${e(text.trimEnd())}</code></pre>`;
 
 function header(kicker: string, title: string, meta: ReportMeta, badge: string, text: string): string {
   const { draft = false, models = null, generatedAt } = meta;
@@ -189,6 +219,8 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
   const reviewNotes: Note[] = review?.findings ?? [];
   const earlier = draft ? [] : approvalNotes(r);
   const measuredAfterStop = Boolean(lastOf(r, 'final_measure')?.kept);
+  // the last mutant triage asked for changes with minor findings only, which the loop counts as an approval
+  const triageCorrected = (r.transcript.filter((ev) => ev.type === 'review' && (ev as Loose).stage === 'candidate_final').at(-1) as Loose | undefined)?.corrected === true;
 
   // ---- numbers
   const tiles: string[] = [];
@@ -196,7 +228,7 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
   tiles.push(tile('Rounds', String(r.rounds), draft ? 'one draft per round' : `${plural(requests, 'request')} to the models`));
   if (run) {
     const t = run.tests;
-    tiles.push(tile('Tests', t ? String(t.total) : '?', !t ? 'the run produced no results' : t.failed > 0 ? `${t.failed} failed` : run.flaky ? 'pass, but two runs differ' : 'all pass'));
+    tiles.push(tile('Tests', t ? String(t.total) : '?', !t ? 'the run produced no results' : t.failed > 0 ? `${t.failed} failed` : run.flaky ? 'pass, but two runs differ' : !run.tests_pass ? 'the run failed, see the messages' : 'all pass'));
     const c = run.coverage;
     if (c?.changed) tiles.push(tile('Changed lines run', `${c.changed.covered} of ${c.changed.executable}`, baseline?.changed ? `was ${baseline.changed.covered} of ${baseline.changed.executable}` : 'by the tests', c.changed.executable > 0 ? c.changed.covered / c.changed.executable : null));
     const whole = c?.changed ? 'of the whole file' : 'of the target file';
@@ -213,7 +245,7 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
   const failing = run && !run.tests_pass ? run.failures ?? [] : [];
   const repoProblems = run?.repo_checks ? [...describeProblems(run.repo_checks, 'types'), ...describeProblems(run.repo_checks, 'lint')] : [];
   if (r.finalTest === null) attention.push(`${chip('bad', 'No test', ' small')} nothing usable was produced`);
-  if (checks.result.length > 0) attention.push(`${chip('bad', 'Checks failed', ' small')} ${e(checks.result.join(', '))}`);
+  if (checks.result.length > 0) attention.push(`${chip('bad', 'Checks failed', ' small')} ${e(checks.result.join(', '))}${checks.inFinalRun ? ': in the final run of this test; the numbers above are from its earlier run, which passed' : ''}`);
   if (checks.lastAttempt.length > 0) attention.push(`${chip('warn', 'Last attempt failed', ' small')} ${e(checks.lastAttempt.join(', '))}: the result shown here is from another round or run, and passes them`);
   if (failing.length > 0) attention.push(`${chip('bad', plural(failing.length, 'failing test'), ' small')} <a href="#failures">see the messages</a>`);
   if (repoProblems.length > 0) attention.push(`${chip('bad', plural(repoProblems.length, 'problem'), ' small')} <a href="#checks">found by the repository's own checks</a>`);
@@ -221,7 +253,7 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
   if (survivors.length > 0) {
     // a measured variant of a stopped run went through the reviewer's triage, and the triage asked for changes: otherwise the run would have been accepted
     const judged = draft ? 'in draft mode nobody judges whether they matter'
-      : r.outcome === 'accepted' ? 'the reviewer judged them harmless'
+      : r.outcome === 'accepted' ? (triageCorrected ? 'the reviewer rated its findings about them minor, which counts as an approval' : 'the reviewer judged them harmless')
         : measuredAfterStop ? 'measured after the loop stopped, so the reviewer has not judged them'
           : 'the loop stopped before they were closed';
     attention.push(`${chip(!draft && r.outcome === 'accepted' ? 'info' : 'warn', plural(survivors.length, 'mutant'), ' small')} <a href="#mutants">no test noticed</a>: ${e(judged)}`);
@@ -263,19 +295,19 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
   if (review || earlier.length > 0) {
     const parts: string[] = [];
     if (review) parts.push(`<p><strong>Last review: ${e(review.verdict === 'approve' ? 'approved' : 'changes requested')}.</strong> ${e(review.summary)}</p>${noteList(reviewNotes)}`);
-    if (earlier.length > 0) parts.push(`<h3>Notes that did not block</h3><p class="lead">An earlier review approved the test with these notes. The writer was not asked to act on them.</p>${noteList(earlier)}`);
+    if (earlier.length > 0) parts.push(`<h3>Notes that did not block</h3><p class="lead">An earlier review approved the test with these notes, so that review did not send them back to the writer.</p>${noteList(earlier)}`);
     body.push(section('review', 'Review', parts.join('')));
   }
   if (r.finalTest !== null) {
-    const lines = r.finalTest.replace(/\s+$/, '').split('\n').length;
-    body.push(section('test', r.outcome === 'accepted' ? 'The test' : 'The last version of the test', `<p class="lead">Belongs at <code>${e(r.testPath)}</code>; ${plural(lines, 'line')}. Nothing was written to the repository.</p><details open><summary>Show or hide the test</summary>${code(r.finalTest)}</details>`));
+    const lines = r.finalTest.trimEnd().split('\n').length;
+    body.push(section('test', r.outcome === 'accepted' ? 'The test' : 'The test kept from this run', `<p class="lead">Belongs at <code>${e(r.testPath)}</code>; ${plural(lines, 'line')}. Nothing was written to the repository.</p><details open><summary>Show or hide the test</summary>${code(r.finalTest)}</details>`));
   }
   body.push('<footer>Made by TestDuel from <code>result.json</code>, which lies next to this file and holds the full record of the run.</footer>');
   return page(`TestDuel: ${r.target}`, body.join('\n'));
 }
 
 // Several files in one run (a branch): one row per file and a link to its own report.
-export function renderIndexReport(title: string, rows: IndexRow[], meta: ReportMeta = {}): string {
+export function renderIndexReport(title: string, rows: IndexRow[], meta: ReportMeta = {}, leftOut: LeftOut[] = []): string {
   const { draft = false, notes = [] } = meta;
   const count = (status: IndexRow['status']): number => rows.filter((row) => row.status === status).length;
   const cells = rows.map((row) => {
@@ -285,17 +317,18 @@ export function renderIndexReport(title: string, rows: IndexRow[], meta: ReportM
     const state = row.status === 'accepted' ? chip(draft && run?.mutation?.survivors.length ? 'warn' : 'good', draft ? (run?.mutation?.survivors.length ? 'Passed, mutants left' : 'Passed') : 'Accepted', ' small')
       : row.status === 'not_accepted' ? `${chip(draft ? 'bad' : 'warn', draft ? 'Did not pass' : 'Needs a human', ' small')}${!draft && reason ? `<span class="where">${e(REASONS[reason] ?? reason)}</span>` : ''}`
         : row.status === 'blocked' ? `${chip('mute', 'Not started', ' small')}<span class="where">${e((row.blockers[0] ?? '').split('\n')[0])}</span>`
-          : chip('mute', 'Planned', ' small');
+          : row.status === 'failed' ? `${chip('bad', 'Failed during the run', ' small')}<span class="where">${e((row.blockers[0] ?? '').split('\n')[0])}</span>`
+            : chip('mute', 'Planned', ' small');
     const after = run?.coverage?.changed;
     const changed = after ? `${row.before ? `${row.before.covered} of ${row.before.executable} → ` : ''}${after.covered} of ${after.executable}` : '';
     return [
       '<tr>',
       `<td><code>${e(row.file)}</code></td>`,
       `<td>${state}</td>`,
-      `<td class="num">${row.result ? row.result.rounds : ''}</td>`,
-      `<td class="num">${run?.tests ? `${run.tests.total}${run.tests.failed > 0 ? `, ${run.tests.failed} failed` : ''}` : ''}</td>`,
+      `<td class="num">${row.result ? e(row.result.rounds) : ''}</td>`,
+      `<td class="num">${run?.tests ? e(`${run.tests.total}${run.tests.failed > 0 ? `, ${run.tests.failed} failed` : !run.tests_pass ? ', the run failed' : ''}`) : ''}</td>`,
       `<td class="num">${e(changed)}</td>`,
-      `<td class="num">${!row.result ? '' : !m ? 'not measured' : m.total === 0 ? 'none generated' : `${m.detected} of ${m.total}`}</td>`,
+      `<td class="num">${!row.result ? '' : !m ? 'not measured' : m.total === 0 ? 'none generated' : e(`${m.detected} of ${m.total}`)}</td>`,
       `<td>${row.href ? `<a href="${e(row.href)}">report</a>` : ''}</td>`,
       '</tr>',
     ].join('');
@@ -305,14 +338,25 @@ export function renderIndexReport(title: string, rows: IndexRow[], meta: ReportM
     count('accepted') > 0 ? chip('good', `${count('accepted')} ${draft ? 'passed the checks' : 'accepted'}`) : '',
     count('not_accepted') > 0 ? chip(draft ? 'bad' : 'warn', `${count('not_accepted')} ${draft ? 'did not pass' : 'need a human'}`) : '',
     count('blocked') > 0 ? chip('mute', `${count('blocked')} not started`) : '',
+    count('failed') > 0 ? chip('bad', `${count('failed')} failed during the run`) : '',
     count('planned') > 0 ? chip('mute', `${count('planned')} planned`) : '',
   ].filter(Boolean).join(' ');
   const allGood = rows.length > 0 && rows.every((row) => row.status === 'accepted');
+  // files that lack tests like the ones in the table, and were left out only by the limit of files per run
+  const waiting = leftOut.filter((f) => f.needsTests).length;
+  const verdict = rows.length === 0 ? chip('mute', waiting > 0 ? 'Nothing was run' : 'Nothing to do', ' big')
+    : !allGood ? chip('warn', 'Some files need a look', ' big')
+      : waiting > 0 ? chip('warn', 'Done, but more files wait', ' big') : chip('good', 'All files done', ' big');
+  const attention = [
+    waiting > 0 ? `${chip('warn', `${plural(waiting, 'more file')} need${waiting === 1 ? 's' : ''} tests`, ' small')} left out over the limit of files per run (<code>--max-files</code>): <a href="#left-out">see the list</a>` : '',
+    ...notes.map((note) => `${chip('info', 'Note', ' small')} ${e(note)}`),
+  ].filter(Boolean);
   const body = [
-    header('TestDuel · tests for the changes', e(title), meta, chip(rows.length === 0 ? 'mute' : allGood ? 'good' : 'warn', rows.length === 0 ? 'Nothing to do' : allGood ? 'All files done' : 'Some files need a look', ' big'), `${plural(rows.length, 'file')} in this run.`),
+    header('TestDuel · tests for the changes', e(title), meta, verdict, `${plural(rows.length, 'file')} in this run.${leftOut.length > 0 ? ` ${plural(leftOut.length, 'changed file')} left out, listed below.` : ''}`),
     totals ? `<p class="totals">${totals}</p>` : '',
-    notes.length > 0 ? section('attention', 'Worth a look', `<ul class="attention">${notes.map((note) => `<li>${chip('info', 'Note', ' small')} ${e(note)}</li>`).join('')}</ul>`) : '',
+    attention.length > 0 ? section('attention', 'Worth a look', `<ul class="attention">${attention.map((a) => `<li>${a}</li>`).join('')}</ul>`) : '',
     rows.length > 0 ? section('files', 'Files', `<div class="scroll"><table><thead><tr><th>File</th><th>Result</th><th>Rounds</th><th>Tests</th><th>Changed lines run</th><th>Mutants detected</th><th></th></tr></thead><tbody>${cells}</tbody></table></div>`) : '',
+    leftOut.length > 0 ? section('left-out', 'Changed files left out', `<ul class="plain">${leftOut.map((f) => `<li><code>${e(f.file)}</code> ${e(f.reason)}</li>`).join('')}</ul>`) : '',
     '<footer>Made by TestDuel. Each file has its own report and <code>result.json</code> in its directory; nothing was written to the repository.</footer>',
   ].filter(Boolean);
   return page(`TestDuel: ${title}`, body.join('\n'));

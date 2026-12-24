@@ -90,19 +90,20 @@ test('the rules the fixes of the loop rest on are in the rule files and in the r
   const reviewer = loadRules('reviewer', null);
   // what a blocking missing case is
   assert.match(reviewer, /3\. \*\*Case completeness\*\*[^\n]*A missing case is a hole \(`major`\) only when no test exercises that class of input or that boundary/);
-  assert.match(reviewer, /One more value of a class that a test already exercises \(same branch, same kind of outcome\) is not a hole: `minor` at most\. This rule is for reviews without mutation data: a surviving mutant that a test can kill is a hole by rule 9/);
+  assert.match(reviewer, /One more value of a class that a test already exercises \(same branch, same kind of outcome\) is not a hole: `minor` at most\. This rule is for reviews without mutation data: a surviving mutant that a test can kill is a hole by rule 9, even when the case that kills it is one more value of a class already exercised\.\n/);
   // every missing case in the first review, and what may still block later
   const rule11 = /11\. \*\*All missing cases in the first review\.\*\*[^\n]*/.exec(reviewer)?.[0] ?? '';
   assert.match(rule11, /In the first review of a test, name every missing case you see\./);
   assert.match(rule11, /only if it is a previous `blocker`\/`major` finding that is still open, or if the writer's changes created it/);
   assert.match(rule11, /that you did not name then is `minor` at most, and a previous `minor` finding stays `minor`\./);
-  assert.match(rule11, /is a defect of the test, and may be raised in any review before the approval\. Once a variant has been approved, the closing instruction of the request says what may still be raised\./);
+  assert.match(rule11, /This limit covers missing cases, that is, a correct assertion that needs one more input to catch a breakage\. An assertion that contradicts the contract, cannot fail \(rule 4\) or is not deterministic or isolated \(rule 5\) is a defect of the test, and may be raised in any review before the approval\. Once a variant has been approved, the closing instruction of the request says what may still be raised\./);
   assert.match(rule11, /Surviving mutants are judged by rule 9 whenever mutation data arrives\./);
   // the verdict follows from the severities, both ways; the same is said in the request
-  assert.match(reviewer, /\*\*Invariant:\*\* with at least one `blocker`\/`major`, `verdict = request_changes`\. With only `minor`\/`nit` findings, `verdict = approve`/);
+  assert.match(reviewer, /\*\*Invariant:\*\* with at least one `blocker`\/`major`, `verdict = request_changes`\. In a code review with only `minor`\/`nit` findings, `verdict = approve`: they are recorded as notes for a human and do not send the test back to the writer\. Findings on a plan, whatever their severity, go to the writer together with the request for the first test\.\n$/);
   const system = reviewerSystem(reviewer);
   assert.ok(system.includes(reviewer));
-  assert.match(system, /Invariant: if there is at least one finding with severity=blocker or major, then verdict=request_changes\.\nIf every finding is minor or nit, then verdict=approve: /);
+  // what happens to minor findings is said of a code review only: findings on a plan all go to the writer
+  assert.match(system, /Invariant: if there is at least one finding with severity=blocker or major, then verdict=request_changes\.\nIn a code review, if every finding is minor or nit, then verdict=approve: such findings are recorded as notes for a human and do not send the test back to the writer\.\nFindings on a plan, whatever their severity, go to the writer together with the request for the first test\.\n/);
 
   assert.match(loadRules('writer', null), /One behavior under test per `it\(\)`\./);
 });
