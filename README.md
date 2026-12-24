@@ -23,7 +23,7 @@ flowchart TD
 1. **Analysis.** TestDuel runs the project's existing tests and sees which lines they do not execute. No model is needed at this step.
 2. **Test.** The writer (an OpenAI model) writes a new test file by the rules in `rules/`.
 3. **Run.** The test runs in a container without network access: does it pass twice in a row, do the types check, what does it cover. The test is formatted and checked with the project's own tools (Prettier, ESLint, `tsc`) if the project has them set up.
-4. **Review.** The reviewer (an Anthropic model or a second OpenAI model) reviews the test against the rules. It has to name every missing case in its first review: later it can hold the test back for a missing case only if it named that case before or the writer's changes created it.
+4. **Review.** The reviewer (an Anthropic model or a second OpenAI model) reviews the test against the rules. It is told to name every missing case in its first review: in a later review the rules let it hold the test back for a missing case only if it named that case before or the writer's changes created it. A case that an undetected mutant exposes (step 5) can still send the test back. Findings rated minor are kept as notes for a human and do not cost a round.
 5. **Mutations.** Stryker makes small breaks in the code, for example it changes `<` to `<=`. Each such break is called a mutant. If the tests still pass after it, they do not check that place. The reviewer decides which undetected mutants matter, and those go back to the writer.
 
 The loop ends with an accepted test or with a stop, after which a human decides. Either way the result comes with numbers: how many lines are executed and how many mutants are detected.
@@ -88,7 +88,7 @@ In this mode only the changed lines are checked: both coverage and mutations are
 |---|---|
 | `--dry-run` | no model is called; the exact text of the first request is saved |
 | `--max-files N` | at most N files per run (5 by default) |
-| `--max-rounds N` | at most N rounds per file (4 by default). Once the reviewer has approved a test, closing what mutations then show may take up to 2 more rounds |
+| `--max-rounds N` | at most N rounds per file (4 by default; a whole number above zero). Once the reviewer has approved a test, closing what mutations then show may take up to 2 more rounds |
 | `--target <file>` together with `--base` | only this file out of the branch changes |
 | `--draft <test>` | a ready test file is used instead of the writer; the reviewer is not called |
 | `--drafts <dir>` | the same for a branch: the tests lie in the directory under the paths of the new tests |
@@ -121,7 +121,7 @@ npm run report -- runs/cover/<run folder>   # builds report.html again for a fin
 A file ends in one of two ways:
 
 - **accepted**: the test passes, the reviewer approved it, mutations were measured.
-- **escalated**: the loop stopped because the rounds ran out or the models were deadlocked. The test and its numbers are saved, and the decision is up to a human.
+- **escalated**: the loop stopped because the rounds ran out or the models were deadlocked (the writer argued against a finding and the reviewer raised it again). The test and its numbers are saved, and the decision is up to a human.
 
 ## Rules for the models
 
@@ -141,8 +141,8 @@ Besides the rules, the models get the context of the project: where the tests li
 ## Limitations
 
 - TypeScript and JavaScript with Vitest only.
-- The tool has had little testing with real models: five runs on one file of one project. Two tests were accepted; the other three runs stopped at a limit and were left to a human. The reviewer on Claude has not been tried with a real key.
-- The round limit and the reviewer rules were changed before the latest run (the journal, §4.8). That run was accepted, but it did not need the rounds past the limit, so that part is covered only by the tool's own tests.
+- The tool has had little testing with real models: five runs on one file of one project. Two tests were accepted; the other three runs stopped and were left to a human: one on an early stop that fired wrongly, two at the round limit. The reviewer on Claude has not been tried with a real key.
+- The round limit and the reviewer rules were changed before the latest run (the journal, §4.8). That run was accepted, but it did not need the rounds past the limit, so that part is covered only by the tool's own tests. After that run the rule for when the models are deadlocked and several reviewer instructions were changed again (§4.10); those changes have not met real models yet.
 - React components are tested with what the project has installed. With Testing Library and jsdom or happy-dom, the test is written with them (this mode has not been verified by a run). With only `react-dom`, the test renders the component to a string: no events and no effects. Hooks are taken only when a DOM environment is available.
 - One new test file is written per source file; existing tests are not changed.
 - ESLint, Prettier and `tsc` settings are taken only from the project root; monorepos with per-package settings are not supported.
@@ -152,7 +152,7 @@ Besides the rules, the models get the context of the project: where the tests li
 ## Development
 
 ```bash
-npm test            # the tool's own tests, with stubs instead of models; needs Docker, no keys, about five minutes
+npm test            # the tool's own tests, with stubs instead of models; needs Docker, no keys, about seven minutes
 npm run typecheck   # type check
 npm run m1          # a demo on sample-project: a run in a container without models (m2: the gates, m3–m5: with models)
 ```

@@ -23,7 +23,7 @@ export function printEvent(e: OrchestratorEvent): void {
       console.log(`  candidate-final: mutation=${e.mutants === 0 ? 'no mutants' : e.mutants === null ? 'not measured' : `${e.mutation_score}%`} survivors=${e.survivors} gate_passed=${e.gate_passed} blocking=${JSON.stringify(e.blocking_failures)}`);
       break;
     case 'review':
-      console.log(`  review${e.stage === 'candidate_final' ? ' (mutants)' : ''} -> ${e.verdict}; findings=${JSON.stringify((e.findings as { id: string; severity: string; rule: string }[]).map((f) => `${f.id}:${f.severity}:${f.rule}`))}`);
+      console.log(`  review${e.stage === 'candidate_final' ? ' (mutants)' : ''} -> ${e.verdict}${e.corrected ? ' (corrected: the verdict follows from the severities of the findings)' : ''}; findings=${JSON.stringify((e.findings as { id: string; severity: string; rule: string }[]).map((f) => `${f.id}:${f.severity}:${f.rule}`))}`);
       break;
     case 'writer_reply':
       console.log(`  writer -> ${JSON.stringify(e.replies)}`);

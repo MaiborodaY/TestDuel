@@ -80,6 +80,7 @@ export function systemPrompt(rules: string): string {
     '',
     'Strictly: do NOT state numeric metrics (coverage/mutation); only refer to evidence (e.g. "survived_mutant: ... @ ...").',
     'Invariant: if there is at least one finding with severity=blocker or major, then verdict=request_changes.',
+    'If every finding is minor or nit, then verdict=approve: such findings are recorded as notes for a human and do not send the test back to the writer.',
     'Style and naming go to minor/nit (they do not block). An equivalent mutant (behavior does not change on valid inputs) is NOT a hole: minor/nit with the note "equivalent"; do not demand that it be killed.',
     'Suspected code defects (suspected_defects): the writer removed a test that it believes is right by the contract but that fails. Check each one against the contract.',
     'If the writer misread the contract, raise a major finding demanding that the test be fixed and put back. If the suspicion is justified, say so in the summary; do not demand that the test be put back.',
@@ -111,9 +112,9 @@ function objectionsBlock(objections: WriterObjection[]): string[] {
   ];
 }
 
-// Previous findings with their ids: by a repeated id the orchestrator tells a dispute (the finding still stands) from work (the findings are new).
-// The variant that review looked at shows what the writer changed since: in a repeat review a missing case blocks only
-// if it is an unfixed finding or the changes created it.
+// Previous findings with their ids: by a repeated id the orchestrator sees that a finding still stands, and calls it a
+// dispute if the writer had argued against it. The variant that review looked at shows what the writer changed since:
+// in a repeat review a missing case blocks only if it is an unfixed finding or the changes created it.
 function previousBlock(previous: Finding[], previousTest?: string | null): string[] {
   if (previous.length === 0) return [];
   return [
@@ -130,7 +131,7 @@ function previousBlock(previous: Finding[], previousTest?: string | null): strin
 function approvedBlock(approved: ApprovedTest | null | undefined): string[] {
   if (!approved) return [];
   return [
-    'The review has already approved the previous variant of this test. Since then the writer changed the test only to close the findings about mutations and coverage:',
+    'The review has already approved an earlier variant of this test. The writer then changed the test to close these findings about mutations and coverage:',
     ...approved.findings.map((f) => `- [${f.id}] ${f.issue}`),
     `Approved variant:\n\`\`\`ts\n${approved.test}\n\`\`\``,
     '',
@@ -141,6 +142,8 @@ const CHANGE_REVIEW = [
   'Review only what changed relative to the approved variant: whether the findings are closed by checking behavior from the contract,',
   'not by fitting the test to the implementation, and whether earlier checks were weakened. The parts that did not change are already approved:',
   'do not raise new findings above minor on them. Whether the mutant is actually detected will be shown by the next mutation run.',
+  'If findings of a previous review of these changes are listed above: a case that was already missing in the variant of that review',
+  'and that you did not name then is minor at most.',
   'Return verdict + findings (with evidence). phase="code_review".',
 ].join('\n');
 
@@ -155,9 +158,9 @@ const FIRST_REVIEW = [
 const REPEAT_REVIEW = [
   'Review the test against the rules. This is a repeat review: check that the previous findings are closed by checking behavior from the contract,',
   'not by fitting the test to the implementation, and that the changes did not weaken earlier checks.',
-  'A missing case is blocker/major only if it is a previous finding that is still open or if the changes created it.',
-  'A case that was already missing in the variant of the previous review and that you did not name then is minor at most.',
-  'A defect in what the test does assert may be raised whenever you see it.',
+  'A missing case is blocker/major only if it is a previous blocker/major finding that is still open or if the changes created it.',
+  'A case that was already missing in the variant of the previous review and that you did not name then is minor at most, and a previous minor finding stays minor.',
+  'A defect in what the test does assert (an assertion that contradicts the contract, cannot fail, or is not deterministic) may be raised whenever you see it.',
   'Return verdict + findings (with evidence). phase="code_review".',
 ].join('\n');
 
@@ -196,8 +199,8 @@ export function userPrompt({ phase, target, targetSource, testCode, runResult, c
     '',
     ...defectsBlock(suspectedDefects),
     ...approvedBlock(approved),
-    // after approval the comparison is with the approved variant, which is already shown above
-    ...previousBlock(previousFindings, approved ? null : previousTest),
+    // after an approval both may be present: the approved variant, and the variant a later review of the changes looked at
+    ...previousBlock(previousFindings, previousTest),
     ...objectionsBlock(writerObjections),
     runResult?.mutation?.survivors.length ? MUTANT_TRIAGE : approved ? CHANGE_REVIEW : previousFindings.length > 0 ? REPEAT_REVIEW : FIRST_REVIEW,
   ].join('\n');

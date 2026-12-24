@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderCoverSummary } from '../src/cover.ts';
 import { runTarget } from '../src/orchestrator.ts';
-import type { CallReviewerOptions, CallWriterOptions, Finding, ReviewerVerdict, Severity, WriterOutput } from '../src/types.ts';
+import type { CallReviewerOptions, CallWriterOptions, Finding, ResponseToFinding, ReviewerVerdict, Severity, WriterOutput } from '../src/types.ts';
 import { projectCopy, stubWriter } from './helpers.ts';
 import type { Draft } from './helpers.ts';
 
@@ -14,6 +14,9 @@ const wider = `${weak}it('charges one percent of a larger amount', () => { expec
 const better = `${weak}it('charges at least one', () => { expect(fee(50)).toBe(1); });\n`;       // an equivalent mutant remains
 const failing = `${head}it('charges two percent', () => { expect(fee(500)).toBe(10); });\n`;
 const file = (content: string): Draft => ({ path: 'src/fee.test.ts', content });
+
+const reject = (id: string): ResponseToFinding => ({ finding_id: id, stance: 'reject', rationale: `${id} is outside the contract`, action: 'none' });
+const accept = (id: string): ResponseToFinding => ({ finding_id: id, stance: 'accept', rationale: 'right', action: 'added a case' });
 
 const finding = (id: string, severity: Severity = 'major'): Finding => ({ id, severity, rule: 'cases', location: 'src/fee.test.ts', issue: `issue ${id}`, evidence: [], suggestion: `fix ${id}` });
 
@@ -62,8 +65,8 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.deepEqual(reviewer.triage().map((c) => c.previousTest), [null]);
   });
 
-  it('reviewer holds the same major finding a second time: deadlock; mutants are measured before stopping', async () => {
-    const { callWriter } = stubWriter(file(weak));
+  it('the writer argues against a major finding and the reviewer holds it: deadlock; mutants are measured before stopping', async () => {
+    const { callWriter } = stubWriter(file(weak), { ...file(weak), replies: [reject('A')] });
     const reviewer = scriptedReviewer({ fast: [[finding('A')]] });
     const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
 
@@ -71,6 +74,8 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.equal(reason(res), 'subjective_deadlock_gates_green');
     assert.equal(res.rounds, 2);
     assert.equal(reviewer.fast().length, 2);
+    // the second review had the writer's argument in front of it
+    assert.deepEqual(reviewer.fast().map((c) => c.writerObjections), [[], [{ issue: 'issue A', rationale: 'A is outside the contract' }]]);
 
     // the human gets the same test, now with mutant data
     assert.deepEqual(types(res).slice(-2), ['final_measure', 'escalate']);
@@ -85,6 +90,91 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.match(summary, /- Mutation testing of the target: score 66\.67% \(killed 4, survived 2, no coverage 0\); measured after the loop stopped, so the reviewer has not judged these mutants/);
     assert.match(summary, /## Mutants no test noticed\n\n- `src\/fee\.ts:4:10`/);
     assert.match(summary, /## Last review\n\nVerdict: request_changes\. review\n\n- A \(major, cases\)/);
+  });
+
+  it('a finding the writer accepted but has not closed yet is work, not a dispute', async () => {
+    const { callWriter } = stubWriter(file(weak), { ...file(wider), replies: [accept('A'), accept('B')] }, { ...file(better), replies: [accept('B')] });
+    // the first review names two missing cases at once; the writer accepts both and closes one
+    const reviewer = scriptedReviewer({ fast: [[finding('A'), finding('B')], [finding('B')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3);
+    assert.equal(res.finalTest, better);
+    assert.ok(!types(res).includes('escalate'));
+  });
+
+  it('an accepted finding that stays open is stopped by the round limit, not called a dispute', async () => {
+    const { callWriter } = stubWriter(file(weak), { ...file(wider), replies: [accept('A')] });
+    const res = await run({ callWriter, callReviewer: scriptedReviewer({ fast: [[finding('A')]] }).callReviewer }, 3);
+
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    assert.equal(res.rounds, 3);
+  });
+
+  it('a rejection outlives a round without a review: the reviewer still gets the argument, and holding the finding is a dispute', async () => {
+    // the writer rejects A, but its test fails the run, so no review takes place; the next reply is about the failed run only
+    const { callWriter } = stubWriter(file(weak), { ...file(failing), replies: [reject('A')] }, { ...file(weak), replies: [accept('G1')] });
+    const reviewer = scriptedReviewer({ fast: [[finding('A')]] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 5);
+
+    assert.deepEqual(res.transcript.filter((e) => e.type === 'run').map((e) => e.tests_pass), [true, false, true]);
+    assert.deepEqual(reviewer.fast().map((c) => c.writerObjections), [[], [{ issue: 'issue A', rationale: 'A is outside the contract' }]]);
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'subjective_deadlock_gates_green');
+    assert.equal(res.rounds, 3);
+  });
+
+  it('an objection is shown to the review that follows it and to no later one', async () => {
+    const { callWriter } = stubWriter(file(weak), { ...file(wider), replies: [reject('A')] }, { ...file(better), replies: [accept('B')] });
+    // the reviewer agrees with the writer about A and finds B; the writer closes B
+    const reviewer = scriptedReviewer({ fast: [[finding('A')], [finding('B')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3);
+    assert.deepEqual(reviewer.fast().map((c) => c.writerObjections?.map((o) => o.issue)), [[], ['issue A'], []]);
+  });
+
+  it('a review that asks for changes with only minor findings counts as an approval: the notes stay for the human', async () => {
+    const { callWriter, calls } = stubWriter(file(better));
+    // the scripted reviewer says request_changes whenever it has a finding, as a model may
+    const reviewer = scriptedReviewer({ fast: [[finding('N', 'minor')]] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer });
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 1);
+    assert.equal(calls.filter((c) => c.phase === 'code').length, 1); // the note did not cost a round
+    const reviews = res.transcript.filter((e) => e.type === 'review');
+    assert.deepEqual(reviews.map((e) => [e.stage, e.verdict, e.corrected]), [['fast', 'approve', true], ['candidate_final', 'approve', undefined]]);
+    assert.match(renderCoverSummary(res), /## Reviewer notes that did not block\n\n[^\n]*\n\n- N \(minor, cases\) at src\/fee\.test\.ts: issue N\n/);
+  });
+
+  it('final gates that fail twice after approvals are not a dispute between the models', async () => {
+    const { callWriter } = stubWriter(file(weak), file(wider));
+    const reviewer = scriptedReviewer({ fast: [[]] });
+    // a score no draft here reaches, and blocking: the candidate-final gates fail in every round although the review approves
+    const config = { tests_pass: true, coverage: { mode: 'target_delta' as const, min_line_delta: 0, min_branch_delta: 0 }, mutation: { min_score: 99, enforcement: 'blocking' as const } };
+    const res = await runTarget({ callWriter, callReviewer: reviewer.callReviewer }, { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', config, maxRounds: 2, maxMutantRounds: 0 });
+
+    assert.deepEqual(res.transcript.filter((e) => e.type === 'candidate_final').map((e) => e.blocking_failures), [['mutation_score'], ['mutation_score']]);
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    // the orchestrator's own findings are not "the previous review": the next review compares with the approved variant
+    assert.deepEqual(reviewer.fast().map((c) => c.previousFindings?.map((f) => f.id)), [[], []]);
+    assert.deepEqual(reviewer.fast().map((c) => c.approved?.findings.map((f) => f.id)), [undefined, ['G1']]);
+  });
+
+  it('a limit that is not a whole number is refused before anything is run or paid for', async () => {
+    const { callWriter, calls } = stubWriter(file(weak));
+    const callReviewer = scriptedReviewer({ fast: [[]] }).callReviewer;
+    await assert.rejects(run({ callWriter, callReviewer }, Number('4x')), /maxRounds: expected a whole number of at least 1, got NaN/);
+    await assert.rejects(run({ callWriter, callReviewer }, 0), /maxRounds: expected a whole number of at least 1, got 0/);
+    await assert.rejects(run({ callWriter, callReviewer }, 2.5), /maxRounds/);
+    await assert.rejects(run({ callWriter, callReviewer }, 2, -1), /maxMutantRounds: expected a whole number of at least 0, got -1/);
+    await assert.rejects(run({ callWriter, callReviewer }, 2, NaN), /maxMutantRounds/);
+    assert.equal(calls.length, 0);
   });
 
   it('rounds ran out on a green test: mutants are measured too', async () => {
@@ -121,6 +211,46 @@ describe('reviewer findings on a green test', { concurrency: true }, () => {
     assert.equal(res.rounds, 3); // two rounds past the limit
     assert.equal(res.finalTest, better);
     assert.deepEqual(res.transcript.filter((e) => e.type === 'run').map((e) => e.tests_pass), [true, false, true]);
+  });
+
+  it('by default there are exactly two rounds past the limit', async () => {
+    const { callWriter, calls } = stubWriter(file(weak), file(failing), file(failing), file(better));
+    // approved on the only allowed round; two fixes fail their runs, and the third one, which would pass, is never asked for
+    const reviewer = scriptedReviewer({ fast: [[]], triage: [[finding('M1')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 1);
+
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(reason(res), 'max_rounds');
+    assert.equal(res.rounds, 3);
+    assert.equal(calls.filter((c) => c.phase === 'code').length, 3);
+    assert.equal(res.finalTest, weak);
+  });
+
+  it('a reviewer finding on the fix for a mutant gets a round past the limit like any other, and is not handed out in portions', async () => {
+    const { callWriter } = stubWriter(file(weak), file(wider), file(better));
+    // approved on the only allowed round; the review of the fix raises X; the second fix is approved
+    const reviewer = scriptedReviewer({ fast: [[], [finding('X')], []], triage: [[finding('M1')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 1);
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 3);
+    assert.equal(res.finalTest, better);
+    // the second review of the changes knows the approved variant, its own previous finding and the variant it was about
+    const second = reviewer.fast()[2];
+    assert.equal(second.approved?.test, weak);
+    assert.deepEqual(second.previousFindings?.map((f) => f.id), ['X']);
+    assert.equal(second.previousTest, wider);
+  });
+
+  it('the rounds past the limit are there whichever round the approval came on', async () => {
+    const { callWriter } = stubWriter(file(weak), file(failing), file(failing), file(better));
+    // approved on the first of two allowed rounds; the fixes for the mutant fail twice, and the last one comes on the second round past the limit
+    const reviewer = scriptedReviewer({ fast: [[]], triage: [[finding('M1')], []] });
+    const res = await run({ callWriter, callReviewer: reviewer.callReviewer }, 2);
+
+    assert.equal(res.outcome, 'accepted');
+    assert.equal(res.rounds, 4);
+    assert.equal(res.finalTest, better);
   });
 
   it('the rounds past the limit are counted whatever they are spent on', async () => {

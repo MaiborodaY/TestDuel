@@ -39,10 +39,10 @@ export function stubWriter(...drafts: Draft[]) {
 
 // A review request in which every part the prompt is built from carries its own mark: a reviewer module that drops
 // one of them on the way to the model sends a request without that mark.
-export const reviewMarks = ['RULES-MARK', 'SOURCE-MARK', 'TEST-MARK', 'CONTEXT-MARK', 'CHECKS-MARK', 'DEFECT-MARK', 'OBJECTION-MARK', 'FINDING-MARK', 'PREVIOUS-MARK'];
+export const reviewMarks = ['RULES-MARK', 'TARGET-MARK', 'SOURCE-MARK', 'TEST-MARK', 'CONTEXT-MARK', 'CHECKS-MARK', 'DEFECT-MARK', 'OBJECTION-MARK', 'FINDING-MARK', 'PREVIOUS-MARK'];
 export function markedReview(): CallReviewerOptions {
   return {
-    phase: 'code_review', target: 'src/math.ts', targetSource: 'SOURCE-MARK', testCode: 'TEST-MARK', rules: 'RULES-MARK', model: 'stub',
+    phase: 'code_review', target: 'src/TARGET-MARK.ts', targetSource: 'SOURCE-MARK', testCode: 'TEST-MARK', rules: 'RULES-MARK', model: 'stub',
     context: 'CONTEXT-MARK',
     runResult: {
       target: 'src/math.ts', stage: 'fast', tests_pass: true, flaky: false,

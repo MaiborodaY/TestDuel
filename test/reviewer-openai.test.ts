@@ -1,6 +1,7 @@
 // Request shape and response parsing with fetch replaced: no request leaves the machine.
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { systemPrompt, userPrompt } from '../src/reviewer-claude.ts';
 import { callReviewer } from '../src/reviewer-openai.ts';
 import { markedReview, reviewMarks } from './helpers.ts';
 
@@ -30,11 +31,21 @@ test('everything the review prompt is built from reaches the request', async () 
   assert.equal(request.body.response_format.json_schema.strict, true);
   const sent = request.body.messages.map((m: { content: string }) => m.content).join('\n');
   for (const mark of reviewMarks) assert.ok(sent.includes(mark), `${mark} is missing from the request`);
+  // this module lists the parts of the request itself: the text must be the one the other reviewer sends
+  assert.equal(request.body.messages[0].content, systemPrompt('RULES-MARK'));
+  assert.equal(request.body.messages[1].content, userPrompt(markedReview()));
 
-  // after approval the approved variant is sent in place of the previous one
-  await callReviewer({ ...markedReview(), approved: { test: 'APPROVED-MARK', findings: [] } });
+  // after approval the approved variant is sent as well as the one the previous review looked at
+  const afterApproval = { ...markedReview(), approved: { test: 'APPROVED-MARK', findings: [] } };
+  await callReviewer(afterApproval);
   assert.ok(requests[1].body.messages[1].content.includes('APPROVED-MARK'));
-  assert.ok(!requests[1].body.messages[1].content.includes('PREVIOUS-MARK'));
+  assert.ok(requests[1].body.messages[1].content.includes('PREVIOUS-MARK'));
+  assert.equal(requests[1].body.messages[1].content, userPrompt(afterApproval));
+
+  // a plan review is a different request, not the code review under another name
+  await callReviewer({ ...markedReview(), phase: 'plan_review' });
+  assert.equal(requests[2].body.messages[1].content, userPrompt({ ...markedReview(), phase: 'plan_review' }));
+  assert.match(requests[2].body.messages[1].content, /phase="plan_review"/);
 });
 
 test('a refusal, an empty answer and an HTTP error are errors, not a verdict', async () => {

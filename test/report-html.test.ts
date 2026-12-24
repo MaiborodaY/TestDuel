@@ -176,10 +176,54 @@ test('a run that stopped says why and what is open', () => {
 
   // each way of stopping has its own sentence; an unknown one is shown as it is
   const because = (reason: string): string => renderCoverReport({ ...stopped, transcript: [{ type: 'escalate', round: 2, reason, open_findings: [] }] });
-  assert.match(because('subjective_deadlock_gates_green'), /The reviewer raised the same finding twice in a row and the writer did not resolve it\./);
+  assert.match(because('subjective_deadlock_gates_green'), /The writer argued against a finding and the reviewer raised it again: the models disagree\./);
   assert.match(because('mutation_stalled'), /The writer changed the test, but no fewer mutants went unnoticed\./);
   assert.match(because('mutation_unavailable'), /The tests pass, but mutation testing produced no report\./);
   assert.match(because('something_new'), /The loop stopped \(something_new\)\./);
+});
+
+test('the checks listed are those of the result; what failed only in the last attempt is said separately', () => {
+  const failedFinal = { type: 'candidate_final', round: 0, mutation_score: null, mutants: null, survivors: 0, gate_passed: false, blocking_failures: ['tests_pass', 'mutation_measured'], warnings: [] };
+  const failedRun = { type: 'run', round: 3, stage: 'fast', tests_pass: false, flaky: false, tests: { total: 12, failed: 1 }, gate_passed: false, blocking_failures: ['tests_pass'] };
+  const stop = { type: 'escalate', round: 4, reason: 'max_rounds', open_findings: [] };
+  const stopped = (transcript: OrchestratorResult['transcript']) => accepted({ outcome: 'escalated', rounds: 4, transcript });
+
+  // an early candidate failed its final checks, later rounds were green: nothing fails in what is returned or in the last attempt
+  const recovered = stopped([fastRun(0, 12), failedFinal, fastRun(1, 12), fastRun(2, 12), fastRun(3, 12), stop]);
+  assert.doesNotMatch(renderCoverSummary(recovered), /Checks that failed/);
+  const page = renderCoverReport(recovered);
+  assert.doesNotMatch(page, /Checks failed<\/span>|Last attempt failed/);
+  // the failure is still in the course of the loop, in its own round
+  assert.match(page, /<h3>Round 1<\/h3>.*?Final checks failed<\/span> <span class="text">tests_pass, mutation_measured: sent back to the writer<\/span>.*?<h3>Round 2<\/h3>/s);
+
+  // the last attempt failed, and an earlier green variant is what is returned: the numbers and the checks are that variant's
+  const older = stopped([fastRun(0, 12), measured(0, 1), failedRun, stop]);
+  const summary = renderCoverSummary(older);
+  assert.doesNotMatch(summary, /- Checks that failed: /);
+  assert.match(summary, /- Checks that failed in the last attempt: `tests_pass`; the result shown here is from another round or run, and passes them\n- Rounds: 4\n/);
+  assert.match(summary, /- Test run: 12 test\(s\), 0 failed/);
+  assert.match(renderCoverReport(older), /Last attempt failed<\/span> tests_pass: the result shown here is from another round or run, and passes them/);
+
+  // what is returned fails itself
+  const red = stopped([failedRun, stop]);
+  red.finalRun = { ...red.finalRun!, stage: 'fast', tests_pass: false, mutation: null, tests: { total: 12, failed: 1 }, failures: [{ test: 'charges one percent', message: 'expected 5 to be 6' }] };
+  assert.match(renderCoverSummary(red), /- Checks that failed: `tests_pass`\n- Rounds: 4\n/);
+  assert.doesNotMatch(renderCoverSummary(red), /in the last attempt/);
+  assert.match(renderCoverReport(red), /Checks failed<\/span> tests_pass<\/li>/);
+
+  // an accepted result has nothing to list, whatever happened on the way
+  assert.doesNotMatch(renderCoverSummary(accepted({ transcript: [failedRun, ...accepted().transcript] })), /Checks that failed/);
+});
+
+test('a verdict that did not follow from its own findings is shown as corrected', () => {
+  const run = accepted();
+  run.transcript = run.transcript.map((e) => (e.type === 'review' && e.summary === 'covers the contract' ? { ...e, corrected: true } : e));
+  const html = renderCoverReport(run);
+  assert.match(html, /Review: approved<\/span> <span class="text">covers the contract \(The reviewer asked for changes, but every finding is minor: counted as an approval\.\)<\/span>/);
+  assert.equal(html.split('counted as an approval').length, 2); // only the corrected review says so
+
+  const stricter = accepted({ outcome: 'escalated', transcript: [fastRun(0, 12), { ...review(0, 'fast', 'request_changes', 'fine', [finding('A', 'major', 'a hole')]), corrected: true }, { type: 'escalate', round: 1, reason: 'max_rounds', open_findings: ['A'] }] });
+  assert.match(renderCoverReport(stricter), /Review: changes requested<\/span> <span class="text">fine \(The reviewer approved, but with a blocker or major finding: counted as a request for changes\.\)<\/span>/);
 });
 
 test('draft mode shows no model steps, and a run with nothing usable still makes a page', () => {

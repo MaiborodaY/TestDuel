@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { userPrompt as reviewerPrompt } from '../src/reviewer-claude.ts';
+import { systemPrompt as reviewerSystem, userPrompt as reviewerPrompt } from '../src/reviewer-claude.ts';
 import { userPrompt as writerPrompt } from '../src/writer-openai.ts';
 import path from 'node:path';
 import { guidelinesFile, loadRules } from '../src/rules.ts';
@@ -86,6 +86,27 @@ test('role rules: the guidelines plus the writer or reviewer rules', () => {
   assert.throws(() => guidelinesFile({ TESTDUEL_GUIDELINES: `${guidelines}.missing` }), /TESTDUEL_GUIDELINES: file not found/);
 });
 
+test('the rules the fixes of the loop rest on are in the rule files and in the reviewer request', () => {
+  const reviewer = loadRules('reviewer', null);
+  // what a blocking missing case is
+  assert.match(reviewer, /3\. \*\*Case completeness\*\*[^\n]*A missing case is a hole \(`major`\) only when no test exercises that class of input or that boundary/);
+  assert.match(reviewer, /One more value of a class that a test already exercises \(same branch, same kind of outcome\) is not a hole: `minor` at most\. This rule is for reviews without mutation data: a surviving mutant that a test can kill is a hole by rule 9/);
+  // every missing case in the first review, and what may still block later
+  const rule11 = /11\. \*\*All missing cases in the first review\.\*\*[^\n]*/.exec(reviewer)?.[0] ?? '';
+  assert.match(rule11, /In the first review of a test, name every missing case you see\./);
+  assert.match(rule11, /only if it is a previous `blocker`\/`major` finding that is still open, or if the writer's changes created it/);
+  assert.match(rule11, /that you did not name then is `minor` at most, and a previous `minor` finding stays `minor`\./);
+  assert.match(rule11, /is a defect of the test, and may be raised in any review before the approval\. Once a variant has been approved, the closing instruction of the request says what may still be raised\./);
+  assert.match(rule11, /Surviving mutants are judged by rule 9 whenever mutation data arrives\./);
+  // the verdict follows from the severities, both ways; the same is said in the request
+  assert.match(reviewer, /\*\*Invariant:\*\* with at least one `blocker`\/`major`, `verdict = request_changes`\. With only `minor`\/`nit` findings, `verdict = approve`/);
+  const system = reviewerSystem(reviewer);
+  assert.ok(system.includes(reviewer));
+  assert.match(system, /Invariant: if there is at least one finding with severity=blocker or major, then verdict=request_changes\.\nIf every finding is minor or nit, then verdict=approve: /);
+
+  assert.match(loadRules('writer', null), /One behavior under test per `it\(\)`\./);
+});
+
 test('reviewer knows that types and lint were checked with the tools of the repository', () => {
   const checked: RunResult = { ...fastRun, repo_checks: { format: 'applied', types: { status: 'ok', problems: [] }, lint: { status: 'skipped', reason: 'no ESLint configuration', problems: [] } } };
   const prompt = reviewerPrompt({ ...base, phase: 'code_review', testCode: 'it()', runResult: checked });
@@ -111,14 +132,25 @@ test('a review must name every missing case at once; a repeat review sees the pr
   const previousFindings = [{ id: 'F1', severity: 'major' as const, rule: 'cases', location: 'a.test.ts', issue: 'zero is not tested', evidence: [], suggestion: '' }];
   const repeat = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun, previousFindings, previousTest: "it('old')" });
   assert.ok(repeat.includes("Give new findings new ids.\nThe variant that review looked at:\n```ts\nit('old')\n```\n\n"), repeat);
-  assert.match(repeat, /This is a repeat review: [\s\S]*\nA missing case is blocker\/major only if it is a previous finding that is still open or if the changes created it\.\nA case that was already missing in the variant of the previous review and that you did not name then is minor at most\.\nA defect in what the test does assert may be raised whenever you see it\.\n/);
+  assert.ok(repeat.includes([
+    'Review the test against the rules. This is a repeat review: check that the previous findings are closed by checking behavior from the contract,',
+    'not by fitting the test to the implementation, and that the changes did not weaken earlier checks.',
+    'A missing case is blocker/major only if it is a previous blocker/major finding that is still open or if the changes created it.',
+    'A case that was already missing in the variant of the previous review and that you did not name then is minor at most, and a previous minor finding stays minor.',
+    'A defect in what the test does assert (an assertion that contradicts the contract, cannot fail, or is not deterministic) may be raised whenever you see it.',
+    'Return verdict + findings (with evidence). phase="code_review".',
+  ].join('\n')), repeat);
   assert.doesNotMatch(repeat, /Name every missing case you see in this review/);
 
-  // after approval the comparison is with the approved variant, and the instruction is the one about changes
+  // after approval the comparison is with the approved variant, and the instruction is the one about changes;
+  // a second review of those changes also sees the variant the first one looked at, and may not hand out its findings in portions either
   const approved = { test: "it('approved')", findings: previousFindings };
   const change = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun, previousFindings, previousTest: "it('old')", approved });
   assert.match(change, /Review only what changed relative to the approved variant/);
-  assert.doesNotMatch(change, /The variant that review looked at|This is a repeat review|Name every missing case you see in this review/);
+  assert.ok(change.includes("Approved variant:\n```ts\nit('approved')\n```\n"), change);
+  assert.ok(change.includes("The variant that review looked at:\n```ts\nit('old')\n```\n"), change);
+  assert.ok(change.includes('If findings of a previous review of these changes are listed above: a case that was already missing in the variant of that review\nand that you did not name then is minor at most.\n'), change);
+  assert.doesNotMatch(change, /This is a repeat review|Name every missing case you see in this review/);
 });
 
 test('writer writes the first test from its own plan and the findings on it', () => {
@@ -141,7 +173,8 @@ test('writer writes the first test from its own plan and the findings on it', ()
 test('after approval the reviewer judges only what changed', () => {
   const approved = { test: "it('old')", findings: [{ id: 'M1', severity: 'major' as const, rule: 'mutation', location: 'src/a.ts:1:1', issue: 'the minimum fee is not tested', evidence: [], suggestion: '' }] };
   const prompt = reviewerPrompt({ ...base, phase: 'code_review', testCode: "it('new')", runResult: fastRun, approved });
-  assert.ok(prompt.includes("The review has already approved the previous variant of this test. Since then the writer changed the test only to close the findings about mutations and coverage:\n- [M1] the minimum fee is not tested\nApproved variant:\n```ts\nit('old')\n```\n"), prompt);
+  assert.ok(prompt.includes("The review has already approved an earlier variant of this test. The writer then changed the test to close these findings about mutations and coverage:\n- [M1] the minimum fee is not tested\nApproved variant:\n```ts\nit('old')\n```\n"), prompt);
+  assert.doesNotMatch(prompt, /The variant that review looked at|Findings of the previous review/);
   assert.match(prompt, /Review only what changed relative to the approved variant[\s\S]*The parts that did not change are already approved:\ndo not raise new findings above minor on them\./);
   assert.doesNotMatch(prompt, /Review the test against the rules/);
 

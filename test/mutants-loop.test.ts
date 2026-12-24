@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeSurvivor } from '../src/gates.ts';
-import { draftModels } from '../src/cover.ts';
+import { draftLimits, draftModels } from '../src/cover.ts';
 import { runTarget } from '../src/orchestrator.ts';
 import type { CallReviewerOptions, Finding, ReviewerVerdict } from '../src/types.ts';
 import { projectCopy, stubWriter } from './helpers.ts';
@@ -126,11 +126,23 @@ describe('surviving mutants in the loop', { concurrency: true }, () => {
 
   it('without models: drafts go round by round, mutants are sent back while a next one exists', async () => {
     const drafts = draftModels('src/fee.test.ts', [weak, better]);
-    const res = await runTarget(drafts, { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', maxRounds: 2 });
+    const res = await runTarget(drafts, { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', ...draftLimits([weak, better]) });
 
     assert.equal(res.outcome, 'accepted');
     assert.equal(res.rounds, 2);
     assert.deepEqual(survivorsPerCandidate(res), [2, 1]);
     assert.equal(res.finalTest, better);
+  });
+
+  it('without models: each draft is run once, also when the first leaves mutants and the second fails', async () => {
+    const failing = `${head}it('charges two percent', () => { expect(fee(500)).toBe(10); });\n`;
+    assert.deepEqual(draftLimits([weak, failing]), { maxRounds: 2, maxMutantRounds: 0 });
+    const res = await runTarget(draftModels('src/fee.test.ts', [weak, failing]), { projectDir: projectCopy({ 'src/fee.ts': source }), target: 'src/fee.ts', writerRules: '', reviewerRules: '', ...draftLimits([weak, failing]) });
+
+    // the first draft counts as approved, and rounds past the limit would run the failing draft again and again
+    assert.equal(res.outcome, 'escalated');
+    assert.equal(res.rounds, 2);
+    assert.deepEqual(res.transcript.filter((e) => e.type === 'run').map((e) => e.tests_pass), [true, false]);
+    assert.equal(res.finalTest, weak);
   });
 });

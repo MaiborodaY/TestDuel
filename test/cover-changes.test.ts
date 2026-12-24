@@ -65,6 +65,15 @@ test('branch: a queue of changed files, a test for each, a failure on one does n
   assert.match(read('report.html'), /<a href="files\/01-src-double\/report\.html">report<\/a>/);
 });
 
+test('a round limit that is not a whole number above zero is refused at once', () => {
+  for (const value of ['4x', '0', '2.5', '-1', '']) {
+    const res = cover('--repo', sampleProject, '--target', 'src/math.ts', `--max-rounds=${value}`);
+    assert.equal(res.status, 2, value);
+    assert.ok(res.stderr.includes(`--max-rounds: expected an integer greater than zero, got "${value}".`), res.stderr);
+    assert.equal(res.stdout, '');
+  }
+});
+
 test('branch, dry run: a plan without running models and without ready tests', () => {
   const dir = gitProject();
   fs.writeFileSync(path.join(dir, 'src/double.ts'), 'export function double(n: number): number {\n  return n * 2;\n}\n');

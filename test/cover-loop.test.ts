@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildContext } from '../src/context.ts';
-import { draftModels, renderCoverSummary, smokeTest } from '../src/cover.ts';
+import { draftLimits, draftModels, renderCoverSummary, smokeTest } from '../src/cover.ts';
 import { runTarget } from '../src/orchestrator.ts';
 import { goodTest, projectCopy, recordingReviewer, stubWriter } from './helpers.ts';
 
@@ -85,7 +85,7 @@ test('a suspected defect with no failed test of that name is marked as not confi
 test('draft mode: the model-free loop checks a test file by running it and mutating', async () => {
   const projectDir = projectCopy();
   const context = buildContext(projectDir, 'src/math.ts');
-  const run = (content: string) => runTarget(draftModels(context.testPath, [content]), { projectDir, target: 'src/math.ts', writerRules: '', reviewerRules: '', context, maxRounds: 1 });
+  const run = (content: string) => runTarget(draftModels(context.testPath, [content]), { projectDir, target: 'src/math.ts', writerRules: '', reviewerRules: '', context, ...draftLimits([content]) });
 
   const good = await run(header + sound);
   assert.equal(good.outcome, 'accepted');

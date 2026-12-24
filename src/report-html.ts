@@ -1,7 +1,7 @@
 // TestDuel — the result of a run as one HTML page for a person: the outcome, the numbers, the course of the loop and
 // what needs a look. The page is self-contained: no scripts, no network, styles inline.
 // Everything that comes from the models, the repository or the run is escaped: a test, a finding or a mutant can hold any text.
-import { approvalNotes } from './cover.ts';
+import { approvalNotes, failedChecks } from './cover.ts';
 import { describeChecks, describeProblems } from './repo-checks.ts';
 import type { OrchestratorResult } from './orchestrator.ts';
 import type { RunResult } from './types.ts';
@@ -37,7 +37,7 @@ const GLYPH: Record<Tone, string> = { good: '✓', warn: '!', serious: '!', bad:
 const SEVERITY: Record<string, Tone> = { blocker: 'bad', major: 'serious', minor: 'info', nit: 'mute' };
 const REASONS: Record<string, string> = {
   max_rounds: 'The loop ran out of rounds before the test was accepted.',
-  subjective_deadlock_gates_green: 'The reviewer raised the same finding twice in a row and the writer did not resolve it.',
+  subjective_deadlock_gates_green: 'The writer argued against a finding and the reviewer raised it again: the models disagree.',
   mutation_stalled: 'The writer changed the test, but no fewer mutants went unnoticed.',
   mutation_unavailable: 'The tests pass, but mutation testing produced no report.',
 };
@@ -111,9 +111,12 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
           if (x.verdict === 'request_changes') inRound().push(step('info', 'Undetected mutants sent back', 'the next draft is taken'));
           break;
         }
+        // the verdict follows from the severities of the findings; when the reviewer's own verdict did not, it was corrected
+        const corrected = !x.corrected ? '' : x.verdict === 'approve' ? ' (The reviewer asked for changes, but every finding is minor: counted as an approval.)' : ' (The reviewer approved, but with a blocker or major finding: counted as a request for changes.)';
         const notes = noteList(x.findings ?? []);
-        if (measured) inRound().push(x.verdict === 'approve' ? step('good', 'Mutants judged harmless', x.summary, notes) : step('serious', 'Mutants: holes to close', x.summary, notes));
-        else inRound().push(x.verdict === 'approve' ? step('good', 'Review: approved', x.summary, notes) : step('serious', 'Review: changes requested', x.summary, notes));
+        const text = `${x.summary ?? ''}${corrected}`;
+        if (measured) inRound().push(x.verdict === 'approve' ? step('good', 'Mutants judged harmless', text, notes) : step('serious', 'Mutants: holes to close', text, notes));
+        else inRound().push(x.verdict === 'approve' ? step('good', 'Review: approved', text, notes) : step('serious', 'Review: changes requested', text, notes));
         break;
       }
       case 'candidate_final': {
@@ -122,6 +125,7 @@ function timeline(r: OrchestratorResult, draft: boolean): string {
         if (total === null || total === undefined) inRound().push(step('warn', 'Mutation testing', 'produced no report'));
         else if (total === 0) inRound().push(step('mute', 'Mutation testing', 'no mutants were generated here'));
         else inRound().push(step(left === 0 ? 'good' : 'info', 'Mutation testing', left === 0 ? `all ${total} mutants detected` : `${total - left} of ${total} mutants detected, ${left} not`));
+        if ((x.blocking_failures ?? []).length > 0) inRound().push(step('bad', 'Final checks failed', `${x.blocking_failures.join(', ')}: sent back to the writer`));
         break;
       }
       case 'writer_reply': {
@@ -205,11 +209,12 @@ export function renderCoverReport(r: OrchestratorResult, meta: ReportMeta = {}):
 
   // ---- what needs a look, most serious first
   const attention: string[] = [];
-  const failedChecks: string[] = (lastOf(r, 'candidate_final') ?? lastOf(r, 'run'))?.blocking_failures ?? [];
+  const checks = failedChecks(r);
   const failing = run && !run.tests_pass ? run.failures ?? [] : [];
   const repoProblems = run?.repo_checks ? [...describeProblems(run.repo_checks, 'types'), ...describeProblems(run.repo_checks, 'lint')] : [];
   if (r.finalTest === null) attention.push(`${chip('bad', 'No test', ' small')} nothing usable was produced`);
-  if (failedChecks.length > 0) attention.push(`${chip('bad', 'Checks failed', ' small')} ${e(failedChecks.join(', '))}`);
+  if (checks.result.length > 0) attention.push(`${chip('bad', 'Checks failed', ' small')} ${e(checks.result.join(', '))}`);
+  if (checks.lastAttempt.length > 0) attention.push(`${chip('warn', 'Last attempt failed', ' small')} ${e(checks.lastAttempt.join(', '))}: the result shown here is from another round or run, and passes them`);
   if (failing.length > 0) attention.push(`${chip('bad', plural(failing.length, 'failing test'), ' small')} <a href="#failures">see the messages</a>`);
   if (repoProblems.length > 0) attention.push(`${chip('bad', plural(repoProblems.length, 'problem'), ' small')} <a href="#checks">found by the repository's own checks</a>`);
   if (r.suspectedDefects.length > 0) attention.push(`${chip('warn', plural(r.suspectedDefects.length, 'suspected defect'), ' small')} <a href="#defects">in the code: fix the code or correct the contract</a>`);

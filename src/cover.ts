@@ -1,5 +1,5 @@
 // TestDuel — missing tests for one file of the target repository: the part that needs no models.
-import { describeSurvivor } from './gates.ts';
+import { describeSurvivor, evaluateGates } from './gates.ts';
 import { formatRanges } from './git.ts';
 import { describeChecks, describeProblems } from './repo-checks.ts';
 import { runSandbox } from './sandbox.ts';
@@ -58,7 +58,22 @@ export function draftModels(testPath: string, drafts: string[]): OrchestratorDep
   };
 }
 
+// Limits of the model-free loop: exactly one round per draft. A draft that leaves mutants counts as approved, so
+// without the second limit the rounds past maxRounds would run the last draft again and again.
+export const draftLimits = (drafts: string[]): { maxRounds: number; maxMutantRounds: number } => ({ maxRounds: drafts.length, maxMutantRounds: 0 });
+
 const fence = (code: string): string[] => ['```ts', code.trim(), '```', ''];
+
+// Which objective checks the result itself does not pass, and which failed in the loop's last attempt but not in the
+// result. The two differ when the loop stops and returns something other than its last attempt: an earlier variant, or
+// the same text run again. The numbers a person reads are the result's, so the checks next to them must be too.
+// (The default gates are used: the transcript does not say which variant an event belongs to, and `cover` sets no others.)
+export function failedChecks(r: OrchestratorResult): { result: string[]; lastAttempt: string[] } {
+  const result = r.finalRun ? evaluateGates({ runResult: r.finalRun, testContent: r.finalTest ?? '' }).blocking_failures : [];
+  const attempt = r.transcript.filter((e) => e.type === 'run' || e.type === 'candidate_final').at(-1) as { blocking_failures?: string[] } | undefined;
+  const lastAttempt = r.outcome === 'accepted' ? [] : (attempt?.blocking_failures ?? []).filter((name) => !result.includes(name));
+  return { result, lastAttempt };
+}
 
 type LoggedFinding = Pick<Finding, 'id' | 'severity' | 'rule' | 'location' | 'issue'>;
 interface LoggedReview { verdict: string; summary: string; findings: LoggedFinding[] }
@@ -93,8 +108,10 @@ export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes
       ? '- Outcome: **not accepted**: the draft did not pass the checks'
       : `- Outcome: **escalated** (\`${last<{ reason: string }>('escalate')?.reason}\`): a human has to decide`);
   }
-  const failedChecks = [...(last<{ blocking_failures: string[] }>('candidate_final') ?? last<{ blocking_failures: string[] }>('run'))?.blocking_failures ?? []];
-  if (failedChecks.length > 0) out.push(`- Checks that failed: ${failedChecks.map((c) => `\`${c}\``).join(', ')}`);
+  const checks = failedChecks(r);
+  const names = (list: string[]): string => list.map((c) => `\`${c}\``).join(', ');
+  if (checks.result.length > 0) out.push(`- Checks that failed: ${names(checks.result)}`);
+  if (checks.lastAttempt.length > 0) out.push(`- Checks that failed in the last attempt: ${names(checks.lastAttempt)}; the result shown here is from another round or run, and passes them`);
   if (!draft || r.rounds > 1) out.push(`- Rounds: ${r.rounds}`);
   out.push(`- New test file: \`${r.testPath}\`${r.finalTest === null ? ' (nothing usable was produced)' : ''}`);
   if (run) {

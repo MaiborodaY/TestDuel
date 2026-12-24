@@ -93,11 +93,14 @@ export function evaluateGates({
   return { passed: blocking_failures.length === 0, blocking_failures, warnings, checks };
 }
 
-// Invariant §5.3: with a blocker/major present the verdict must be request_changes.
+// Invariant §5.3, both ways: with a blocker/major present the verdict is request_changes, and findings that are all
+// minor/nit do not send the test back. The reviewer sets severities by its rules and the verdict follows from them:
+// otherwise a finding lowered to minor (reviewer rule 11) would still cost a round, and mutation would never be measured.
+// A verdict without findings is the reviewer's own.
 export function validateVerdict(verdict: ReviewerVerdict): { ok: boolean; verdict: ReviewerVerdict } {
-  const severities = (verdict.findings || []).map((f) => f.severity);
-  const hasBlocking = severities.some((s) => s === 'blocker' || s === 'major');
-  const violated = hasBlocking && verdict.verdict !== 'request_changes';
-  const corrected: ReviewerVerdict = violated ? { ...verdict, verdict: 'request_changes', invariant_corrected: true } : verdict;
-  return { ok: !violated, verdict: corrected };
+  const findings = verdict.findings || [];
+  const hasBlocking = findings.some((f) => f.severity === 'blocker' || f.severity === 'major');
+  const expected = hasBlocking ? 'request_changes' : findings.length > 0 ? 'approve' : verdict.verdict;
+  if (expected === verdict.verdict) return { ok: true, verdict };
+  return { ok: false, verdict: { ...verdict, verdict: expected, invariant_corrected: true } };
 }

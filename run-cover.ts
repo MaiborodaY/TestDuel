@@ -19,7 +19,7 @@ import { analyzeGaps } from './src/gaps.ts';
 import type { GapReport } from './src/gaps.ts';
 import { buildContext, changeFor, gapFor, renderContext } from './src/context.ts';
 import type { TargetContext, TargetGap } from './src/context.ts';
-import { draftModels, renderCoverSummary, smokeProblems, smokeTest } from './src/cover.ts';
+import { draftLimits, draftModels, renderCoverSummary, smokeProblems, smokeTest } from './src/cover.ts';
 import type { Check } from './src/repo-checks.ts';
 import { printEvent } from './src/events.ts';
 import { SOURCE_RE, TEST_RE } from './src/files.ts';
@@ -64,6 +64,9 @@ if (values.draft && (values.drafts || (values.base && !values.target))) fail('--
 
 const maxFiles = values['max-files'] === undefined ? undefined : Number(values['max-files']);
 if (maxFiles !== undefined && !(Number.isInteger(maxFiles) && maxFiles > 0)) fail(`--max-files: expected an integer greater than zero, got "${values['max-files']}".`);
+// a value that is not a number would never stop the loop, and every round is a paid request
+const maxRounds = values['max-rounds'] === undefined ? undefined : Number(values['max-rounds']);
+if (maxRounds !== undefined && !(Number.isInteger(maxRounds) && maxRounds > 0)) fail(`--max-rounds: expected an integer greater than zero, got "${values['max-rounds']}".`);
 
 const projectDir = path.resolve(values.repo!);
 const base = values.base ?? null;
@@ -241,8 +244,7 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
     : { callWriter, callReviewer: provider === 'openai' ? reviewerOpenAI : reviewerClaude };
   const result = await runTarget(models, {
     projectDir, target, context, writerRules, reviewerRules,
-    maxRounds: drafts !== null ? drafts.length : values['max-rounds'] ? Number(values['max-rounds']) : undefined,
-    maxMutantRounds: drafts !== null ? 0 : undefined, // with ready drafts: exactly one round per draft
+    ...(drafts !== null ? draftLimits(drafts) : { maxRounds }), // with ready drafts: exactly one round per draft
     onEvent: (e) => {
       if (drafts === null || !modelEvents.has(e.type)) printEvent(e);
       else if (e.type === 'review' && e.verdict === 'request_changes') console.log(`  undetected mutants (${(e.findings as unknown[]).length}) sent back for rework: the next draft is taken`);
