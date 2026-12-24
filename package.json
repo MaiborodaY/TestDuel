@@ -9,6 +9,7 @@
     "test": "tsx --test test/*.test.ts",
     "gaps": "tsx run-gaps.ts",
     "cover": "tsx --env-file-if-exists=.env run-cover.ts",
+    "report": "tsx run-report.ts",
     "m1": "tsx demos/m1.ts",
     "m2": "tsx demos/m2.ts",
     "m3": "tsx --env-file-if-exists=.env demos/m3.ts",

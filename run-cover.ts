@@ -28,6 +28,8 @@ import type { LineRange } from './src/git.ts';
 import { runTarget } from './src/orchestrator.ts';
 import type { OrchestratorResult } from './src/orchestrator.ts';
 import { planChanges, renderChangeSummary } from './src/pr.ts';
+import { renderCoverReport, renderIndexReport } from './src/report-html.ts';
+import type { ReportMeta } from './src/report-html.ts';
 import type { ChangeOutcome, ChangePlan, ChangeTarget } from './src/pr.ts';
 import { guidelinesFile, loadRules } from './src/rules.ts';
 import { detectUiSupport, uiNote } from './src/ui.ts';
@@ -247,8 +249,15 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
     },
   });
 
-  save(at('result.json'), JSON.stringify(result, null, 2));
-  save(at('summary.md'), renderCoverSummary(result, { draft: drafts !== null, notes: note ? [note] : [] }));
+  // what the report needs besides the result itself; kept in result.json so the report can be rebuilt later (npm run report)
+  const meta: ReportMeta = {
+    draft: drafts !== null, notes: note ? [note] : [], generatedAt: new Date().toISOString(),
+    models: drafts !== null ? null : { writer: process.env.OPENAI_WRITER_MODEL ?? '?', reviewer: (provider === 'openai' ? process.env.OPENAI_REVIEWER_MODEL || process.env.OPENAI_WRITER_MODEL : process.env.ANTHROPIC_REVIEWER_MODEL) ?? '?' },
+    baseline: { line: smoke.coverage?.target_line ?? null, branch: smoke.coverage?.target_branch ?? null, changed: job.planned ? { covered: job.planned.executable - job.planned.missed, executable: job.planned.executable } : null },
+  };
+  save(at('result.json'), JSON.stringify({ ...result, meta }, null, 2));
+  save(at('summary.md'), renderCoverSummary(result, { draft: meta.draft, notes: meta.notes }));
+  save(at('report.html'), renderCoverReport(result, meta));
 
   const accepted = result.outcome === 'accepted';
   console.log(drafts !== null
@@ -265,6 +274,7 @@ async function coverFile(job: Job, dir: string): Promise<FileRun> {
   if (final?.raw.stryker_error) console.log(`Stryker produced no report:\n${final.raw.stryker_error}`);
   if (result.suspectedDefects.length > 0) console.log(`Suspected defects in the code: ${result.suspectedDefects.length}. They are in summary.md, the call is yours.`);
   console.log(`Details: ${path.join(outDir, at('summary.md'))}`);
+  console.log(`Report to open in a browser: ${path.join(outDir, at('report.html'))}`);
   return { status: accepted ? 'accepted' : 'not_accepted', blockers: [], context, smoke, result };
 }
 
@@ -311,6 +321,13 @@ for (const [i, job] of jobs.entries()) {
 
 save('gaps.json', JSON.stringify(report, null, 2));
 save('summary.md', renderChangeSummary(report, plan!, outcomes, { draft: withoutModels, dryRun, notes: [...notes] }));
+if (!dryRun) {
+  save('report.html', renderIndexReport(`${report.repo.name}, changes against ${base}`, outcomes.map((o) => ({
+    file: o.target.file, status: o.status, blockers: o.blockers, result: o.result,
+    href: o.result ? path.posix.join(...o.dir.split(path.sep), 'report.html') : null,
+    before: { covered: o.target.executable - o.target.missed, executable: o.target.executable },
+  })), { draft: withoutModels, notes: [...notes], generatedAt: new Date().toISOString() }));
+}
 
 const count = (status: ChangeOutcome['status']): number => outcomes.filter((o) => o.status === status).length;
 console.log('\n═════ RESULT for the changes');
@@ -330,6 +347,7 @@ if (jobs.length === 0) {
   }
 }
 console.log(`Overall summary: ${path.join(outDir, 'summary.md')}`);
+if (!dryRun) console.log(`Report to open in a browser: ${path.join(outDir, 'report.html')}`);
 if (count('accepted') > 0) {
   console.log(`Tests that passed the checks: ${path.join(outDir, 'tests')}. They were not written to the repository.`);
   console.log(`To take them all at once: cp -r ${path.join(outDir, 'tests')}/. ${projectDir}/`);

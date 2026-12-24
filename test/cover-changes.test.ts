@@ -46,6 +46,23 @@ test('branch: a queue of changed files, a test for each, a failure on one does n
   const details = read('files/01-src-double/summary.md');
   assert.match(details, /- Changed lines: tests run 3 of 3 executable line\(s\)/);
   assert.match(details, /- Mutation testing of the changed lines: score 100%/);
+
+  // the same result as pages for a person: an index over the files and a report for each file that got a result
+  assert.match(log, /Report to open in a browser: .*report\.html/);
+  const index = read('report.html');
+  assert.match(index, /<td><code>src\/double\.ts<\/code><\/td><td><span class="chip good small">.*?Passed<\/span><\/td><td class="num">1<\/td>/);
+  assert.ok(index.includes('<a href="files/01-src-double/report.html">report</a>'), index);
+  assert.match(index, /Not started<\/span><span class="where">no draft for this file/);
+  const page = read('files/01-src-double/report.html');
+  assert.match(page, /<div class="label">Changed lines run<\/div><div class="value">3 of 3<\/div><div class="sub">was 0 of 3<\/div>/);
+  assert.equal(JSON.parse(read('files/01-src-double/result.json')).meta.draft, true);
+
+  // and the pages can be rebuilt later from what the run saved
+  fs.rmSync(path.join(out, 'files/01-src-double/report.html'));
+  const rebuilt = spawnSync(path.join(root, 'node_modules/.bin/tsx'), ['run-report.ts', out], { cwd: root, encoding: 'utf8' });
+  assert.equal(rebuilt.status, 0, rebuilt.stdout + rebuilt.stderr);
+  assert.equal(read('files/01-src-double/report.html'), page);
+  assert.match(read('report.html'), /<a href="files\/01-src-double\/report\.html">report<\/a>/);
 });
 
 test('branch, dry run: a plan without running models and without ready tests', () => {
@@ -64,6 +81,7 @@ test('branch, dry run: a plan without running models and without ready tests', (
   const request = fs.readFileSync(path.join(out, 'files/01-src-double/writer-request.md'), 'utf8');
   assert.match(request, /`src\/double\.ts` is new in this branch, so the scope is the whole file\./);
   assert.equal(fs.existsSync(path.join(out, 'tests')), false);
+  assert.equal(fs.existsSync(path.join(out, 'report.html')), false); // nothing ran, so there is nothing to report
   assert.match(fs.readFileSync(path.join(out, 'summary.md'), 'utf8'), /\| `src\/double\.ts` \| planned \| 0 of 3 \|/);
 });
 

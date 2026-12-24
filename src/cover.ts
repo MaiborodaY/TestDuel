@@ -60,6 +60,21 @@ export function draftModels(testPath: string, drafts: string[]): OrchestratorDep
 
 const fence = (code: string): string[] => ['```ts', code.trim(), '```', ''];
 
+type LoggedFinding = Pick<Finding, 'id' | 'severity' | 'rule' | 'location' | 'issue'>;
+interface LoggedReview { verdict: string; summary: string; findings: LoggedFinding[] }
+
+// Notes of the reviews that approved the test, other than the last review. An approving review sends nothing back to
+// the writer, so nobody acted on its notes, and a later round would hide them from the person who reads the result.
+export function approvalNotes(r: OrchestratorResult): LoggedFinding[] {
+  const reviews = r.transcript.filter((e) => e.type === 'review') as unknown as LoggedReview[];
+  const notes = new Map<string, LoggedFinding>();
+  for (const review of reviews.slice(0, -1)) {
+    if (review.verdict === 'approve') for (const f of review.findings ?? []) notes.set(f.id, f);
+  }
+  for (const f of reviews.at(-1)?.findings ?? []) notes.delete(f.id); // the last review repeats it: it is shown there
+  return [...notes.values()];
+}
+
 // Summary for a human (in English: it goes into reports and pull requests).
 // draft: the test was taken from a file, no models were involved (draftModels).
 export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes = [] }: { draft?: boolean; notes?: string[] } = {}): string {
@@ -129,11 +144,17 @@ export function renderCoverSummary(r: OrchestratorResult, { draft = false, notes
     out.push('');
   }
 
-  const review = last<{ verdict: string; summary: string; findings: Pick<Finding, 'id' | 'severity' | 'rule' | 'location' | 'issue'>[] }>('review');
+  const review = last<LoggedReview>('review');
   if (review && !draft) {
     out.push('## Last review', '', `Verdict: ${review.verdict}. ${review.summary}`, '');
     for (const f of review.findings) out.push(`- ${f.id} (${f.severity}, ${f.rule}) at ${f.location}: ${f.issue}`);
     if (review.findings.length > 0) out.push('');
+  }
+  const earlier = draft ? [] : approvalNotes(r);
+  if (earlier.length > 0) {
+    out.push('## Reviewer notes that did not block', '', 'An earlier review approved the test with these notes. The writer was not asked to act on them.', '');
+    for (const f of earlier) out.push(`- ${f.id} (${f.severity}, ${f.rule}) at ${f.location}: ${f.issue}`);
+    out.push('');
   }
   return out.join('\n');
 }

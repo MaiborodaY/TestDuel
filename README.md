@@ -103,12 +103,20 @@ Everything goes to `runs/cover/…`; TestDuel writes nothing to the target repos
 
 | File or folder | What is in it |
 |---|---|
-| `summary.md` | the outcome: what was accepted and what was not, coverage and mutation numbers, undetected mutants, the reviewer's last findings |
+| `report.html` | the same outcome as a page to open in a browser: the verdict, the numbers, the course of the loop round by round, what needs a look, and the test itself |
+| `summary.md` | the outcome as text: what was accepted and what was not, coverage and mutation numbers, undetected mutants, the reviewer's last findings and its notes that did not block the test |
+| `result.json` | the full record of a file's run; the two files above are made from it |
 | `tests/` | accepted tests under the paths where they belong in the repository |
 | `not-accepted/` | tests the loop did not accept: a human looks at them |
 | `files/NN-…/` | for each file: the context for the models, the outcome and the full course of the loop; with `--dry-run`, the text of the first request |
 
 In single-file mode there are no `tests/` and `files/` folders: the test lies in the result folder under its own path. To take the accepted tests, copy them into the repository; TestDuel prints the exact command at the end of the run.
+
+In branch mode the top `report.html` is a table of the files with a link to each file's own report. The page is one file with no scripts and no network requests, so it can be opened straight from the disk. It holds the test and names from the repository under test: treat it like the code itself when you pass it on.
+
+```bash
+npm run report -- runs/cover/<run folder>   # builds report.html again for a finished run; calls no models and runs nothing
+```
 
 A file ends in one of two ways:
 
@@ -152,6 +160,7 @@ npm run m1          # a demo on sample-project: a run in a container without mod
 | Where | What |
 |---|---|
 | `run-gaps.ts`, `run-cover.ts` | the two commands |
+| `run-report.ts`, `src/report-html.ts` | the page with the result of a run |
 | `src/gaps.ts`, `src/gaps-report.ts` | gap analysis and the report |
 | `src/orchestrator.ts` | the loop: writer → run → reviewer → mutations |
 | `src/sandbox.ts`, `src/repo-checks.ts` | the run in a container and the checks with the project's tools |

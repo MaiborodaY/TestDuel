@@ -254,6 +254,20 @@ Found while doing item 2: the reviewer on OpenAI lists the fields of the request
 
 **Not verified.** That run did not need a round past the limit, because the approval came on the first round: that fix is still covered only by the tool's own tests. Its first variant was also much fuller than in run 4 (38 tests against 16), so one run cannot tell how much of the result is the new rule and how much a lucky draft. Whether the reviewer follows rules 3 and 11 on harder files, and how often a run now ends in `accepted`, only further runs will show. The price of item 2: a missing case that the reviewer notices only in a later review no longer blocks the test; it is recorded as a `minor` finding.
 
+### 4.9 A report a person can read (2026-12-24)
+
+Asked for by the owner after run 5: the result should be something a person can look at, with colors, and the reviewer's notes should not be lost.
+
+- **Notes that did not block.** `summary.md` showed only the last review. In run 5 the first review approved the test with one `minor` note; the last review had none, so the note stayed only in `result.json`. The summary now has a section "Reviewer notes that did not block": the findings of approving reviews before the last one, which nobody sent back to the writer. A finding from a review that requested changes is not a note: it went to the writer.
+- **`report.html`** (`src/report-html.ts`) is written next to `summary.md`. At the top the verdict in words with a mark (accepted, needs a human decision, passed the checks, did not pass); then tiles with the numbers (rounds and requests to the models, tests, line and branch coverage with what it was before, mutants detected); a list of what needs a look; the course of the loop round by round with the reviewer's findings; undetected mutants; suspected defects; the review; the test itself. In branch mode the top `report.html` is a table of the files with links to their reports. Light and dark mode follow the system setting.
+- **`npm run report -- <run folder>`** (`run-report.ts`) builds the page again from `result.json`: for the runs made before this section, and after a change to the page. `result.json` now also holds `meta` (draft mode, the notes, the models, coverage before the run), which the page needs and the loop does not know. For an older result without `meta`, draft mode is told from the record and the "was … before" figures are left out.
+- **Safety of the page.** A test, a finding or a mutant can hold any text, so every value from the run is escaped; the page has no scripts and loads nothing, and a content security policy in it forbids both. Status is never shown by color alone: each mark has a glyph and a word.
+- **Privacy.** The page holds the test and names from the repository under test. It is written only under `runs/`, which git ignores.
+
+**Checks.** 105 tests in `npm test` (8 new, and the branch-mode test now also reads the pages and rebuilds them). The page was built for runs 4 and 5 and looked at in a headless Chromium: light and dark mode, a window as narrow as a phone, and the table of a branch run built from sample data. Two things were corrected after looking: for a stopped run the line about undetected mutants said that nobody had judged them, although the reviewer had; and a path in a table broke in the middle of a word.
+
+**Not verified.** Branch mode with real models has not been run, so its table has been built only from draft-mode results and sample data. The page was looked at in one browser engine only, and not on paper.
+
 ## 5. Files in the project
 
 ```text
@@ -275,6 +289,7 @@ Found while doing item 2: the reviewer on OpenAI lists the fields of the request
 │  ├─ context.ts · cover.ts ← §4.3: repository context for the models; pre-run check and summary
 │  ├─ repo-checks.ts      ← §4.3: the project's own Prettier, ESLint and tsc for the new test
 │  ├─ pr.ts               ← §4.4: which changed files of the branch need tests, branch-wide summary
+│  ├─ report-html.ts      ← §4.9: the result of a run as a page for a person (report.html)
 │  ├─ ui.ts               ← §4.5: what the project can test React components and hooks with
 │  ├─ rules.ts · events.ts · files.ts ← rule assembly, printing loop progress, project file lists
 │  └─ tools.ts · git.ts · coverage.ts ← tools cache, reading git, coverage parsing
@@ -286,6 +301,7 @@ Found while doing item 2: the reviewer on OpenAI lists the fields of the request
 ├─ demos/m1.ts … m5.ts     ← milestone demos on sample-project (npm run m1..m5)
 ├─ run-gaps.ts             ← gap report (npm run gaps)
 ├─ run-cover.ts            ← missing tests for a file or for branch changes (npm run cover)
+├─ run-report.ts           ← report.html for a finished run, from its result.json (npm run report)
 ├─ runs/                   ← run results: reports, tests, summaries (not committed to git)
 └─ sample-project/         ← small project that the tests and demos work on
    ├─ package.json, tsconfig.json, vitest.config.ts, stryker.config.json
@@ -305,9 +321,10 @@ Decided in December 2026: add no new features until the tool has been proven in 
 3. **Delivering tests as pull requests.** At present the tests are put into `runs/`, and a human copies them manually. What is needed is a branch with the tests and a pull request, with large sets split into parts of a manageable size. Under discussion, not done.
 4. **Project knowledge as context for the models.** Today the models see the target file, the modules it imports, its existing tests and one sample test; they do not see what the project is for. To be added: the README and the documentation of the repository under test; in branch mode, the description of the pull request and of the issue it closes, which say most directly what the code is meant to do; later perhaps neighboring repositories, which is harder. How to read the pull request and the issue is open: the `gh` CLI or the GitHub API called by the tool itself, or an MCP connection to GitHub (the owner's idea). Asked for by the owner on 2026-12-24; not designed yet.
 5. **A run by a pull request link.** Today the repository under test has to be cloned and installed by hand, and the tool is pointed at the folder. With a link, the tool would fetch the code and the pull request itself through `gh`, under the person's own GitHub login, so that someone else needs only TestDuel, Docker, model keys and that login. Raised by the owner on 2026-12-24; not designed yet.
-6. Reviewer on Claude (envisaged in the spec, not verified with a real key: for now both roles are on OpenAI).
-7. Cost accounting: tokens and money per file and per invocation (the first figures, read off the provider's usage page, are in §4.8).
-8. Running from CI; other languages (currently only TypeScript/JavaScript with Vitest); hooks and component events where the project has no DOM environment.
+6. **Rules that learn from the runs.** Today a lesson of a run reaches `rules/writer.md` and `rules/reviewer.md` only when a person reads the run and edits the rule (as in §4.8). To be added: after a run the tool collects what repeated (the same kind of finding, a missing case that only mutation testing showed, a note that did not block) and proposes a change to a rule with the evidence next to it. A person decides whether the rule changes: a model that rewrites its own rules unchecked would drift toward what is easy to pass.
+7. Reviewer on Claude (envisaged in the spec, not verified with a real key: for now both roles are on OpenAI).
+8. Cost accounting: tokens and money per file and per invocation, shown in the report (the first figures, read off the provider's usage page, are in §4.8).
+9. Running from CI; other languages (currently only TypeScript/JavaScript with Vitest); hooks and component events where the project has no DOM environment.
 
 ---
 
@@ -342,6 +359,8 @@ npm run cover -- --repo ../your-repo --target src/path/to/file.ts   # paid, keys
 npm run cover -- --repo ../your-repo --base origin/main --dry-run          # plan: what we take, what we leave and why
 npm run cover -- --repo ../your-repo --base origin/main --drafts <dir>     # loop without models on ready tests
 npm run cover -- --repo ../your-repo --base origin/main                    # paid, keys from .env
+# the result of a finished run as a page for the browser (no models, nothing is run again):
+npm run report -- runs/cover/<run folder>
 # M3–M5 are paid, keys and models are taken from .env:
 npm run m3
 npm run m5                          # full loop, reviewer = Anthropic
